@@ -327,11 +327,14 @@ plt.tight_layout()
 plt.savefig("flows-f2-f2hi-d.tif", dpi=300)
 '''
 
+print(datetime.now(), 'saving flow')
+
 params = 'patch'+patch_size+'.stride'+stride+'.scales'+args.scales.replace(",",'')+'.k0'+str(k0)+'.k'+str(k)
 
 data.save_flow(final_flow, min_z, max_z, basepath, params, write_metadata)
 
 if debug:
+    np.save(os.path.join(basepath, 'final_flow'+'.'+params+'.npy'), final_flow)
     for s in scales_int:
         flows = np.transpose(np.array(fNx[s]), [1, 0, 2, 3])
         flows = np.pad(flows, [[0, 0], [0, 0], [pad, pad], [pad, pad]], constant_values=np.nan)
