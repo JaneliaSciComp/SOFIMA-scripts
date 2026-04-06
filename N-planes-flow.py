@@ -28,8 +28,6 @@ from skimage.transform import downscale_local_mean
 
 import importlib
 
-debug = False  # save intermediate steps
-
 # Parse command line arguments
 parser = argparse.ArgumentParser(
     description="computes the flow fields between a pair of slices - GPU intensive"
@@ -110,6 +108,11 @@ parser.add_argument(
     "write_metadata",
     type=int,
     help="whether to write the zarr metadata for not"
+)
+parser.add_argument(
+    "debug",
+    type=int,
+    help="whether to write debugging info"
 )
 
 args = parser.parse_args()
@@ -331,9 +334,9 @@ print(datetime.now(), 'saving flow')
 
 params = 'patch'+patch_size+'.stride'+stride+'.scales'+args.scales.replace(",",'')+'.k0'+str(k0)+'.k'+str(k)
 
-data.save_flow(final_flow, min_z, max_z, basepath, params, write_metadata)
-
-if debug:
+if not args.debug:
+    data.save_flow(final_flow, min_z, max_z, basepath, params, write_metadata)
+else:
     np.save(os.path.join(basepath, 'final_flow'+'.'+params+'.npy'), final_flow)
     for s in scales_int:
         flows = np.transpose(np.array(fNx[s]), [1, 0, 2, 3])

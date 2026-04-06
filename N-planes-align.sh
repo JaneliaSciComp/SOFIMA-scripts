@@ -74,7 +74,7 @@ for z in $(seq $minz $nslices $maxz); do
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w ${flow_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-flow.py $data_loader $basepath $z $maxz2 $scale $high_pass $uniform $threshold $close $patch_size $stride $scales $k0 $k $batch_size $metadata`
+        python -u ./N-planes-flow.py $data_loader $basepath $z $maxz2 $scale $high_pass $uniform $threshold $close $patch_size $stride $scales $k0 $k $batch_size $metadata 0`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     mesh_dependency=${mesh_dependency}done\($jobid\)'&&'
 done
