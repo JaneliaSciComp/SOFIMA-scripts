@@ -337,10 +337,10 @@ params = 'patch'+patch_size+'.stride'+stride+'.scales'+args.scales.replace(",",'
 if not args.debug:
     data.save_flow(final_flow, min_z, max_z, basepath, params, write_metadata)
 else:
-    np.save(os.path.join(basepath, 'final_flow'+'.'+params+'.npy'), final_flow)
+    np.save(os.path.join(basepath, 'final_flow'+'.z'+str(min_z+1)+'.'+params+'.npy'), final_flow)
     for s in scales_int:
         flows = np.transpose(np.array(fNx[s]), [1, 0, 2, 3])
         flows = np.pad(flows, [[0, 0], [0, 0], [pad, pad], [pad, pad]], constant_values=np.nan)
-        np.save(os.path.join(basepath, 'fNx.s'+str(s)+'.'+params+'.npy'), flows)
-        np.save(os.path.join(basepath, 'fN.s'+str(s)+'.'+params+'.npy'), fN[s])
-        np.save(os.path.join(basepath, 'fN_hires.s'+str(s)+'.'+params+'.npy'), fN_hires[s])
+        np.save(os.path.join(basepath, 'fNx'+'.z'+str(min_z+1)+'.s'+str(s)+'.'+params+'.npy'), flows)
+        np.save(os.path.join(basepath, 'fN'+'.z'+str(min_z+1)+'.s'+str(s)+'.'+params+'.npy'), fN[s])
+        np.save(os.path.join(basepath, 'fN_hires'+'.z'+str(min_z+1)+'.s'+str(s)+'.'+params+'.npy'), fN_hires[s])
