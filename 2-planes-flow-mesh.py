@@ -55,6 +55,11 @@ parser.add_argument(
     type=int,
     help="Batch size for processing"
 )
+parser.add_argument(
+    "debug",
+    type=int,
+    help="whether to write debugging info"
+)
 
 args = parser.parse_args()
 
@@ -144,5 +149,14 @@ print("relax_mesh took", time.time() - t0, "sec")
 
 params = 'patch'+patch_size+'.stride'+stride+'.top'+os.path.splitext(top)[0]
 
-data.save_flow(flow_clean, basepath, params)
-data.save_mesh(solved, basepath, params)
+if not args.debug:
+    data.save_flow(flow_clean, basepath, params)
+    data.save_mesh(solved, basepath, params)
+else:
+    np.save(os.path.join(basepath, 'final_flow'+'.z'+str(top)+'.'+params+'.npy'),
+            flow_clean)
+    np.save(os.path.join(basepath, 'fNx'+'.z'+str(top)+'.s0.'+params+'.npy'), flow)
+    np.save(os.path.join(basepath, 'fN'+'.z'+str(top)+'.s0.'+params+'.npy'),
+            np.full_like(flow, np.nan, dtype=float))
+    np.save(os.path.join(basepath, 'fN_hires'+'.z'+str(top)+'.s0.'+params+'.npy'),
+            np.full_like(flow, np.nan, dtype=float))

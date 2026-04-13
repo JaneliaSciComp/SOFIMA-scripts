@@ -23,7 +23,7 @@ jobid_regex='Job <\([0-9]*\)> '
 logfile=$basepath/flow-mesh.$params.log
 bsub_stdout=`bsub ${bsub_flags_flow_mesh[@]} -oo $logfile \
     conda run -n multi-sem --no-capture-output \
-    python -u ./2-planes-flow-mesh.py $data_loader $basepath $top $bot $patch_size $stride $batch_size`
+    python -u ./2-planes-flow-mesh.py $data_loader $basepath $top $bot $patch_size $stride $batch_size 0`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 dependency=done\($jobid\)
 
