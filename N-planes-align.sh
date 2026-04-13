@@ -29,13 +29,14 @@ if (( nslices % chunkz != 0 )) ; then
     exit
 fi
 
+source ./${data_loader}.sh
+
 jobid_regex='Job <\([0-9]*\)> '
 
 # mask
 params=minz${minz}.maxz${maxz}.scale${scale}.high_pass${high_pass}.uniform${uniform}.threshold${threshold}.close${close}
-bsub_flags=(-Pcellmap -W 10080)
 logfile=$basepath/mask.${params}.log
-bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile \
+bsub_stdout=`bsub ${bsub_flags_create_mask[@]} -oo $logfile \
     julia -e "include(\"${data_loader}.jl\"); \
               curr = load_data(\"$basepath\", 0); \
               params = string(\"scale\", \"$scale\", \".high_pass\", \"$high_pass\", \".uniform\", \"$uniform\", \".threshold\", \"$threshold\", \".close\", \"$close\"); \
@@ -51,10 +52,9 @@ for z in $(seq $minz $nslices $maxz); do
     params=minz${z}.maxz${maxz2}.scale${scale}.high_pass${high_pass}.uniform${uniform}.threshold${threshold}.close${close}
 
     # n1 for 10 planes, n4 for 100 planes
-    bsub_flags=(-Pcellmap -n1 -W 1440)
     logfile=$basepath/mask.${params}.log
     grep -lqs Successfully $logfile && continue
-    bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w ${mask_dependency} \
+    bsub_stdout=`bsub ${bsub_flags_mask[@]} -oo $logfile -w ${mask_dependency} \
         julia ./N-planes-mask.jl ${data_loader}.jl $basepath $z $maxz2 $scale $high_pass $uniform $threshold $close`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     flow_dependency=${flow_dependency}done\($jobid\)'&&'
@@ -69,10 +69,9 @@ for z in $(seq $minz $nslices $maxz); do
     params=minz${z}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
 
     # n1 for 10 planes, n4 for 100 planes
-    bsub_flags=(-Pcellmap -n2 -gpu "num=1" -q gpu_l4 -W 1440)
     logfile=$basepath/flow.${params}.log
     grep -lqs Successfully $logfile && continue
-    bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w ${flow_dependency%&&} \
+    bsub_stdout=`bsub ${bsub_flags_flow[@]} -oo $logfile -w ${flow_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
         python -u ./N-planes-flow.py $data_loader $basepath $z $maxz2 $scale $high_pass $uniform $threshold $close $patch_size $stride $scales $k0 $k $batch_size $metadata 0`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
@@ -85,18 +84,16 @@ midz=$(( (maxz - minz) / 2 + minz ))
 
 # mesh, 1st half reverse order
 invmap_dependency=
-bsub_flags=(-Pcellmap -n1 -gpu "num=1" -q gpu_l4 -W 10080)
 logfile=$basepath/mesh1.${params}.log
-bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w ${mesh_dependency%&&} \
+bsub_stdout=`bsub ${bsub_flags_mesh[@]} -oo $logfile -w ${mesh_dependency%&&} \
     conda run -n multi-sem --no-capture-output \
     python -u ./N-planes-mesh.py $data_loader $basepath $midz $minz $patch_size $stride $scales $k0 $k 1`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 invmap_dependency=${invmap_dependency}done\($jobid\)'&&'
 
 # mesh, 2nd half forward order
-bsub_flags=(-Pcellmap -n1 -gpu "num=1" -q gpu_l4 -W 10080)
 logfile=$basepath/mesh2.${params}.log
-bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w ${mesh_dependency%&&} \
+bsub_stdout=`bsub ${bsub_flags_mesh[@]} -oo $logfile -w ${mesh_dependency%&&} \
     conda run -n multi-sem --no-capture-output \
     python -u ./N-planes-mesh.py $data_loader $basepath $midz $maxz $patch_size $stride $scales $k0 $k 0`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
@@ -110,10 +107,9 @@ for z in $(seq $minz $nslices $maxz); do
 
     params=minz${z}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
 
-    bsub_flags=(-Pcellmap -n$nslices -W 10080)
     logfile=$basepath/invmap.${params}.log
     grep -lqs Successfully $logfile && continue
-    bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w ${invmap_dependency%&&} \
+    bsub_stdout=`bsub ${bsub_flags_invmap[@]} -oo $logfile -w ${invmap_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
         python -u ./N-planes-invmap.py $data_loader $basepath $z $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
@@ -122,9 +118,8 @@ done
 
 # warp
 params=minz${minz}.maxz${maxz}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
-bsub_flags=(-Pcellmap -W 10080)
 logfile=$basepath/warp.${params}.log
-bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w "${warp_dependency%&&}" \
+bsub_stdout=`bsub ${bsub_flags_create_warp[@]} -oo $logfile -w "${warp_dependency%&&}" \
     julia -e "include(\"${data_loader}.jl\"); \
               curr = load_data(\"$basepath\", 0); \
               params = string(\"patch\", \"$patch_size\", \".stride\", \"$stride\", \".scales\", replace(\"$scales\", \",\"=>\"\"), \".k0\", \"$k0\", \".k\", \"$k\"); \
@@ -140,10 +135,9 @@ for z in $(seq $minz0 $nslices $maxz); do
 
     params=minz${minz2}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
 
-    bsub_flags=(-Pcellmap -n8 -W 1440)
     logfile=$basepath/warp.${params}.log
     grep -lqs Successfully $logfile && continue
-    bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w "${warp2_dependency%&&}" \
+    bsub_stdout=`bsub ${bsub_flags_warp[@]} -oo $logfile -w "${warp2_dependency%&&}" \
         julia -t auto ./N-planes-warp.jl ${data_loader}.jl $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $chunkxy $chunkz`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     multiscale_dependency=${multiscale_dependency}done\($jobid\)'&&'
@@ -151,13 +145,12 @@ done
 
 # multiscale
 params=patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
-bsub_flags=(-Pcellmap -n16 -W 1440)
 logfile=$basepath/multiscale.${params}.log
-bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w ${multiscale_dependency%&&} \
+bsub_stdout=`bsub ${bsub_flags_multiscale[@]} -oo $logfile -w ${multiscale_dependency%&&} \
     conda run -n multi-sem --no-capture-output \
     python -u ./multiscale.py $basepath warped.$params.zarr multiscale.$params.zarr 4 $chunkxy $chunkz`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 mv_dependency=\($jobid\)
 logfile=$basepath/cp.${params}.log
-bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile -w $mv_dependency \
+bsub_stdout=`bsub ${bsub_flags_mv[@]} -oo $logfile -w $mv_dependency \
     mv $basepath/warped.$params.zarr $basepath/multiscale.$params.zarr/s0`
