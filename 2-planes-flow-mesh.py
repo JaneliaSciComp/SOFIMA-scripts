@@ -51,6 +51,16 @@ parser.add_argument(
     help="Distance of adjacent patches (in pixels, e.g., 8)"
 )
 parser.add_argument(
+    "k0",
+    type=float,
+    help="spring constant for inter-section springs"
+)
+parser.add_argument(
+    "k",
+    type=float,
+    help="spring constant for intra-section springs"
+)
+parser.add_argument(
     "batch_size",
     type=int,
     help="Batch size for processing"
@@ -69,6 +79,8 @@ top = args.top
 bot = args.bot
 patch_size = args.patch_size
 stride = args.stride
+k0 = args.k0
+k = args.k
 batch_size = args.batch_size
 
 print("data_loader =", data_loader)
@@ -77,6 +89,8 @@ print("top =", top)
 print("bot =", bot)
 print("patch_size =", patch_size)
 print("stride =", stride)
+print("k0 =", k0)
+print("k =", k)
 print("batch_size =", batch_size)
 
 patch_size_int = [int(x) for x in args.patch_size.split(',')]
@@ -134,7 +148,7 @@ print("clean_flow took", time.time() - t0, "sec")
 
 # find a configuration of the imagery that is compatible with the estimated
 # flow field and preserves the original geometry as much as possible.
-config = mesh.IntegrationConfig(dt=0.001, gamma=0.0, k0=0.01, k=0.1,
+config = mesh.IntegrationConfig(dt=0.001, gamma=0.0, k0=k0, k=k,
                                 stride=(stride_int[-1], stride_int[-1]),
                                 num_iters=1000, max_iters=100000,
                                 stop_v_max=0.005, dt_max=1000, start_cap=0.01,
@@ -147,7 +161,7 @@ t0 = time.time()
 solved, e_kin, num_steps = mesh.relax_mesh(solved, flow_clean, config)
 print("relax_mesh took", time.time() - t0, "sec")
 
-params = 'patch'+patch_size+'.stride'+stride+'.top'+os.path.splitext(top)[0]
+params = 'patch'+patch_size+'.stride'+stride+'.top'+os.path.splitext(top)[0]+'.k0'+str(k0)+'.k'+str(k)
 
 if not args.debug:
     data.save_flow(flow_clean, basepath, params)

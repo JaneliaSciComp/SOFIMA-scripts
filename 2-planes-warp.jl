@@ -23,6 +23,12 @@ s = ArgParseSettings()
     "stride"
         arg_type=String
         help="Distance of adjacent patches (in pixels, e.g., 8)"
+    "k0"
+        arg_type=Float64
+        help="spring constant for inter-section springs"
+    "k"
+        arg_type=Float64
+        help="spring constant for intra-section springs"
     "chunk"
         arg_type=Int
         help="of the zarr output"
@@ -40,7 +46,7 @@ const max_z1 = 2
 
 include(args["data_loader"])
 
-const params = string("patch", args["patch_size"], ".stride", args["stride"], ".top", splitext(args["top"])[1])
+const params = string("patch", args["patch_size"], ".stride", args["stride"], ".top", splitext(args["top"])[1], ".k0", args["k0"], ".k", args["k"])
 
 const invmap = OffsetArray(Float32.(load_invmap(args["basepath"], params)), 0, 0, 1, 0);
 

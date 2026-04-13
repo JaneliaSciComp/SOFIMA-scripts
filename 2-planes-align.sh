@@ -1,8 +1,8 @@
-# ./2-planes-align.sh <data-loader> <basepath> <top> <bot> <patch-sizes> <strides> <batch-size> <chunk>
+# ./2-planes-align.sh <data-loader> <basepath> <top> <bot> <patch-sizes> <strides> <k0> <k> <batch-size> <chunk>
 
-# ./2-planes-align.sh data-hess-2-planes /nrs/hess/data/hess_wafers_60_61/export/zarr_datasets/surface-align/run_20251219_110000/pass03-scale2 flat-w61_serial_080_to_089-w61_s080_r00-top-face.zarr flat-w61_serial_070_to_079-w61_s079_r00-bot-face.zarr 256,128,64 64,32,16 1024 1024
+# ./2-planes-align.sh data-hess-2-planes /nrs/hess/data/hess_wafers_60_61/export/zarr_datasets/surface-align/run_20251219_110000/pass03-scale2 flat-w61_serial_080_to_089-w61_s080_r00-top-face.zarr flat-w61_serial_070_to_079-w61_s079_r00-bot-face.zarr 256,128,64 64,32,16 0.01 0.1 1024 1024
 
-# ./2-planes-align.sh data-velella-2-planes /nrs/cellmap/arthurb/velella/alpha5 7995 7996 256,128,64 64,32,16 1024 1024
+# ./2-planes-align.sh data-velella-2-planes /nrs/cellmap/arthurb/velella/alpha5 7995 7996 256,128,64 64,32,16 0.01 0.1 1024 1024
 
 data_loader=$1
 basepath=$2
@@ -10,12 +10,14 @@ top=$3
 bot=$4
 patch_size=$5
 stride=$6
-batch_size=$7
-chunk=$8
+k0=$7
+k=$8
+batch_size=$9
+chunk=${10}
 
 source ./${data_loader}.sh
 
-params=patch${patch_size}.stride${stride}.top${top%.*}
+params=patch${patch_size}.stride${stride}.top${top%.*}.k0${k0}.k${k}
 
 jobid_regex='Job <\([0-9]*\)> '
 
@@ -23,7 +25,7 @@ jobid_regex='Job <\([0-9]*\)> '
 logfile=$basepath/flow-mesh.$params.log
 bsub_stdout=`bsub ${bsub_flags_flow_mesh[@]} -oo $logfile \
     conda run -n multi-sem --no-capture-output \
-    python -u ./2-planes-flow-mesh.py $data_loader $basepath $top $bot $patch_size $stride $batch_size 0`
+    python -u ./2-planes-flow-mesh.py $data_loader $basepath $top $bot $patch_size $stride $k0 $k $batch_size 0`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 dependency=done\($jobid\)
 
@@ -31,14 +33,14 @@ dependency=done\($jobid\)
 logfile=$basepath/invmap.$params.log
 bsub_stdout=`bsub ${bsub_flags_invmap[@]} -w "$dependency" -oo $logfile \
     conda run -n multi-sem --no-capture-output \
-    python -u ./2-planes-invmap.py $data_loader $basepath $top $patch_size $stride $chunk $nprocs`
+    python -u ./2-planes-invmap.py $data_loader $basepath $top $patch_size $stride $k0 $k $chunk $nprocs`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 dependency=done\($jobid\)
 
 # warp
 logfile=$basepath/warp.$params.log
 bsub_stdout=`bsub ${bsub_flags_warp[@]} -w "$dependency" -oo $logfile \
-    julia -t auto ./2-planes-warp.jl ${data_loader}.jl $basepath $top $bot $patch_size $stride $chunk`
+    julia -t auto ./2-planes-warp.jl ${data_loader}.jl $basepath $top $bot $patch_size $stride $k0 $k $chunk`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 dependency=done\($jobid\)
 

@@ -43,6 +43,16 @@ parser.add_argument(
     help="Distance of adjacent patches (in pixels, e.g., 8)"
 )
 parser.add_argument(
+    "k0",
+    type=float,
+    help="spring constant for inter-section springs"
+)
+parser.add_argument(
+    "k",
+    type=float,
+    help="spring constant for intra-section springs"
+)
+parser.add_argument(
     "chunk",
     type=int,
     help="of the zarr output",
@@ -60,6 +70,8 @@ basepath = args.basepath
 top = args.top
 patch_size = args.patch_size
 stride = args.stride
+k0 = args.k0
+k = args.k
 chunk = args.chunk
 parallelism = args.parallelism
 
@@ -68,6 +80,8 @@ print("basepath =", basepath)
 print("top =", top)
 print("patch_size =", patch_size)
 print("stride =", stride)
+print("k0 =", k0)
+print("k =", k)
 print("chunk =", chunk)
 print("parallelism =", parallelism)
 
@@ -75,7 +89,7 @@ stride_int_min = [int(x) for x in args.stride.split(',')][-1]
 
 data = importlib.import_module(os.path.basename(data_loader))
 
-params = 'patch'+patch_size+'.stride'+stride+'.top'+os.path.splitext(top)[0]
+params = 'patch'+patch_size+'.stride'+stride+'.top'+os.path.splitext(top)[0]+'.k0'+str(k0)+'.k'+str(k)
 
 flow = data.load_flow(basepath, params)
 mesh = data.load_mesh(basepath, params)
