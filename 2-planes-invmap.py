@@ -43,6 +43,10 @@ parser.add_argument(
     help="Distance of adjacent patches (in pixels, e.g., 8)"
 )
 parser.add_argument(
+    "scales",
+    help="the spatial resolutions to use when computing the flow field"
+)
+parser.add_argument(
     "k0",
     type=float,
     help="spring constant for inter-section springs"
@@ -70,6 +74,7 @@ basepath = args.basepath
 top = args.top
 patch_size = args.patch_size
 stride = args.stride
+scales = args.scales
 k0 = args.k0
 k = args.k
 chunk = args.chunk
@@ -80,6 +85,7 @@ print("basepath =", basepath)
 print("top =", top)
 print("patch_size =", patch_size)
 print("stride =", stride)
+print("scales =", scales)
 print("k0 =", k0)
 print("k =", k)
 print("chunk =", chunk)
@@ -89,7 +95,7 @@ stride_int_min = [int(x) for x in args.stride.split(',')][-1]
 
 data = importlib.import_module(os.path.basename(data_loader))
 
-params = 'patch'+patch_size+'.stride'+stride+'.top'+os.path.splitext(top)[0]+'.k0'+str(k0)+'.k'+str(k)
+params = 'patch'+patch_size+'.stride'+stride+'.top'+os.path.splitext(top)[0]+'.scales'+args.scales.replace(",",'')+'.k0'+str(k0)+'.k'+str(k)
 
 flow = data.load_flow(basepath, params)
 mesh = data.load_mesh(basepath, params)
