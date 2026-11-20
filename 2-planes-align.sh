@@ -16,6 +16,8 @@ k=$9
 batch_size=${10}
 chunk=${11}
 
+./provenance.py check-clean "$data_loader" || exit 1
+
 source ./${data_loader}.sh
 
 params=patch${patch_size}.stride${stride}.top${top%.*}.scales${scales//,/}.k0${k0}.k${k}
@@ -34,7 +36,7 @@ dependency=done\($jobid\)
 logfile=$basepath/invmap.$params.log
 bsub_stdout=`bsub ${bsub_flags_invmap[@]} -w "$dependency" -oo $logfile \
     conda run -n multi-sem --no-capture-output \
-    python -u ./2-planes-invmap.py $data_loader $basepath $top $patch_size $stride $scales $k0 $k $chunk $nprocs`
+    python -u ./2-planes-invmap.py $data_loader $basepath $top $patch_size $stride $scales $k0 $k $chunk $nprocs --bot "$bot" --batch-size "$batch_size"`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 dependency=done\($jobid\)
 

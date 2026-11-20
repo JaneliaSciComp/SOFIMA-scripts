@@ -63,6 +63,28 @@ const sx = range(0, size(bot,1)-1, step=stride_int_min)
 const sy = range(0, size(bot,2)-1, step=stride_int_min)
 
 const warped = open_warp((size(bot)...,2), args["chunk"], 2, args["basepath"], params)
+include(joinpath(@__DIR__, "provenance.jl"))
+record_zarr_provenance(
+    joinpath(args["basepath"], string("warped.", params, ".zarr")),
+    "2-planes-warp",
+    Dict{String,Any}(
+        "data_loader" => args["data_loader"],
+        "top" => args["top"],
+        "bot" => args["bot"],
+        "patch_sizes" => parse.(Int, split(args["patch_size"], ',')),
+        "strides" => parse.(Int, split(args["stride"], ',')),
+        "scales" => parse.(Int, split(args["scales"], ',')),
+        "stride_int_min" => stride_int_min,
+        "k0" => args["k0"],
+        "k" => args["k"],
+        "chunk" => args["chunk"],
+    );
+    upstream_paths=[
+        joinpath(args["basepath"], args["top"]),
+        joinpath(args["basepath"], args["bot"]),
+        joinpath(args["basepath"], string("invmap.", params, ".zarr")),
+    ],
+)
 
 include("warp.jl")
 

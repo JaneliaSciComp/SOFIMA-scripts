@@ -75,6 +75,17 @@ parser.add_argument(
     type=int,
     help="of the zarr output",
 )
+parser.add_argument(
+    "--z-range",
+    default=None,
+    help="optional min_z,max_z batch range recorded in .zattrs provenance",
+)
+parser.add_argument(
+    "--record-provenance",
+    type=int,
+    default=None,
+    help="whether this worker records the batch provenance entry in .zattrs (defaults to write_metadata)",
+)
 
 args = parser.parse_args()
 
@@ -217,6 +228,30 @@ stitched, _ = warp.render_tiles(tile_map0, meshes, margin_overrides=margin_overr
 
 print(datetime.now(), 'save plane')
 data.save_plane(outpath, z, stitched, write_metadata, chunk_size)
+
+record_prov = write_metadata if args.record_provenance is None else args.record_provenance
+if record_prov:
+    import provenance
+    z_range = [int(v) for v in args.z_range.split(',')] if args.z_range else [z, z]
+    provenance.record_zarr_provenance(
+        os.path.join(outpath, "stitched.s0.zarr"),
+        stage="1-plane-stitch",
+        parameters={
+            "data_loader": data_loader,
+            "z_range": z_range,
+            "scale": scale_int,
+            "patch_size": patch_size,
+            "stride": stride,
+            "k0": k0,
+            "k": k,
+            "margins": list(margins),
+            "overlaps_s0": [100, 200, 400, 800],
+            "chunk_size": chunk_size,
+            "clean_flow": {"min_peak_ratio": 1.4, "min_peak_sharpness": 1.4, "max_deviation": 5, "max_magnitude": 0},
+            "reconcile_flows": {"min_patch_size": 10, "max_gradient": -1, "max_deviation": -1},
+            "loader_metadata": provenance.extract_loader_metadata(data),
+        },
+    )
 
 print(datetime.now(), 'finished!')
 

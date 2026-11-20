@@ -114,6 +114,11 @@ parser.add_argument(
     type=int,
     help="whether to write debugging info"
 )
+parser.add_argument(
+    "--stack-z-range",
+    default=None,
+    help="optional full min_z,max_z stack range recorded in .zattrs provenance",
+)
 
 args = parser.parse_args()
 
@@ -332,10 +337,42 @@ plt.savefig("flows-f2-f2hi-d.tif", dpi=300)
 
 print(datetime.now(), 'saving flow')
 
+mask_params = params
 params = 'patch'+patch_size+'.stride'+stride+'.scales'+args.scales.replace(",",'')+'.k0'+str(k0)+'.k'+str(k)
 
 if not args.debug:
     data.save_flow(final_flow, min_z, max_z, basepath, params, write_metadata)
+    if write_metadata:
+        import provenance
+        z_range = [int(v) for v in args.stack_z_range.split(',')] if args.stack_z_range else [min_z, max_z]
+        provenance.record_zarr_provenance(
+            os.path.join(basepath, f"flow.{params}.zarr"),
+            stage="N-planes-flow",
+            parameters={
+                "data_loader": data_loader,
+                "z_range": z_range,
+                "mask": {
+                    "scale": args.scale,
+                    "high_pass": high_pass,
+                    "uniform": uniform,
+                    "threshold": threshold,
+                    "close": close,
+                },
+                "patch_sizes": patch_size_int,
+                "strides": stride_int,
+                "scales": scales_int,
+                "k0": k0,
+                "k": k,
+                "batch_size": batch_size,
+                "clean_flow": {"min_peak_ratio": 1.6, "min_peak_sharpness": 1.6, "max_magnitude": 80, "max_deviation": 20},
+                "reconcile_flows": {"max_gradient": 0, "max_deviation": 20, "min_patch_size": 400},
+                "loader_metadata": provenance.extract_loader_metadata(data),
+            },
+            upstream_paths=[
+                os.path.join(basepath, "stitched.s0.zarr"),
+                os.path.join(basepath, f"mask.{mask_params}.zarr"),
+            ],
+        )
 else:
     np.save(os.path.join(basepath, 'final_flow'+'.z'+str(min_z+1)+'.'+params+'.npy'), final_flow)
     for s in scales_int:

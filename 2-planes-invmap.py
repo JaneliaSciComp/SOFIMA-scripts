@@ -66,6 +66,17 @@ parser.add_argument(
     type=int,
     help="how many processes/threads to use"
 )
+parser.add_argument(
+    "--bot",
+    default=None,
+    help="optional bot identifier/path recorded in .zattrs provenance",
+)
+parser.add_argument(
+    "--batch-size",
+    type=int,
+    default=None,
+    help="optional flow batch_size recorded in .zattrs provenance",
+)
 
 args = parser.parse_args()
 
@@ -109,3 +120,27 @@ invmap = map_utils.invert_map(mesh, box1x, box1x, stride_int_min, parallelism=pa
 print("invert_map took", time.time() - t0, "sec")
 
 data.save_invmap(chunk, basepath, params, invmap)
+
+import provenance
+upstreams = [os.path.join(basepath, top)]
+if args.bot:
+    upstreams.append(os.path.join(basepath, args.bot))
+provenance.record_zarr_provenance(
+    os.path.join(basepath, f"invmap.{params}.zarr"),
+    stage="2-planes-invmap",
+    parameters={
+        "data_loader": data_loader,
+        "top": top,
+        "bot": args.bot,
+        "patch_sizes": [int(v) for v in patch_size.split(',')],
+        "strides": [int(v) for v in stride.split(',')],
+        "scales": [int(v) for v in scales.split(',')],
+        "k0": k0,
+        "k": k,
+        "batch_size": args.batch_size,
+        "chunk": chunk,
+        "parallelism": parallelism,
+        "loader_metadata": provenance.extract_loader_metadata(data),
+    },
+    upstream_paths=upstreams,
+)
