@@ -1,4 +1,5 @@
 import os
+import time
 import requests
 import re
 import skimage.io as skio
@@ -6,6 +7,17 @@ import numpy as np
 import tensorstore as ts
 
 url='http://em-services-1.int.janelia.org:8080/render-ws/v1/owner/cellmap/project/jrc_aphid_salivary_1/stack/v3_acquire'
+
+def _get_nz(retries=5):
+    for attempt in range(retries):
+        try:
+            r = requests.get(f"{url}/zValues", timeout=30)
+            r.raise_for_status()
+            return int(float(r.text[1:-1].split(',')[-1]))
+        except Exception:
+            if attempt == retries - 1:
+                raise
+            time.sleep(1.5 * (2 ** attempt))
 
 def load_data(basepath, z, s):
     za = ts.open({
@@ -16,8 +28,7 @@ def load_data(basepath, z, s):
     return za[z,:,:].read().result()
 
 def save_flow(flow, min_z, max_z, basepath, params, write_metadata):
-    r = requests.get(f"{url}/zValues")
-    nz = int(float(r.text[1:-1].split(',')[-1]))
+    nz = _get_nz()
     return ts.open({
         'driver': 'zarr',
         'kvstore': {"driver":"file", "path":os.path.join(basepath, 'flow.'+params+'.zarr')},
@@ -43,8 +54,7 @@ def load_flow(basepath, params, z):
         }).result()[:,z:z+1,...].read().result()
 
 def create_mesh(shape, basepath, params, write_metadata):
-    r = requests.get(f"{url}/zValues")
-    nz = int(float(r.text[1:-1].split(',')[-1]))
+    nz = _get_nz()
     return ts.open({
         'driver': 'zarr',
         'kvstore': {"driver":"file", "path":os.path.join(basepath, 'mesh.'+params+'.zarr')},
@@ -73,8 +83,7 @@ def load_mesh(basepath, params, z0, z1):
         }).result()[:,z0:z1+1,...].read().result()
 
 def create_invmap(shape, basepath, params, write_metadata):
-    r = requests.get(f"{url}/zValues")
-    nz = int(float(r.text[1:-1].split(',')[-1]))
+    nz = _get_nz()
     return ts.open({
         'driver': 'zarr',
         'kvstore': {"driver":"file", "path":os.path.join(basepath, 'invmap.'+params+'.zarr')},
