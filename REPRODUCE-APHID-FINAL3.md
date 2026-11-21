@@ -25,24 +25,30 @@ and all intermediate Step 1 (XY tile-stitching) and Step 2 (Z-plane alignment) t
 
 ## 2. Pinned Software & Repository Versions
 
-1. **`multisem` repository:**
-   - Branch: `repro-aphid-final3` (branched from commit `3fe56cf02a7736c541e4f10f5b8d620c51aec002`, `"fix missing warped tiles"`, adding Step 1 mesh/invmap persistence without modifying image rendering or Step 2 alignment/warping).
+1. **`SOFIMA-scripts` repository** (`https://github.com/JaneliaSciComp/SOFIMA-scripts`, checked out here as `multisem`):
+   - Branch: `repro-aphid-final3` (branched from commit `3fe56cf02a7736c541e4f10f5b8d620c51aec002`, `"fix missing warped tiles"`, adding Step 1 mesh/invmap persistence and Julia verification/reverse-mapping without modifying image rendering or Step 2 alignment/warping).
    - **Important:** Do *not* use commits after `3fe56cf` on `main` (commit `89afedb` added resin-masking arguments; commit `20093d4` changed `.sh` plugin sourcing).
 2. **Untracked local Python dependencies in repo root** (imported via `sys.path[0]`):
-   - `./sofima`: branch `useme5`, commit `252d086a0b0083d21e2761ab175d1d01fa48cd03`
-   - `./connectomics`: branch `main`, commit `ff3c8ae`
+   - `./sofima` (`https://github.com/bjarthur/sofima`): branch `useme5`, commit `252d086a0b0083d21e2761ab175d1d01fa48cd03`
+   - `./connectomics` (`https://github.com/google-research/connectomics`): branch `main`, commit `ff3c8ae`
 3. **Python / Conda environment (`multi-sem` on LSF `-q gpu_l4`, NVIDIA L4 GPUs):**
    - Python `3.13.2`, `jax 0.4.35`, `numpy 2.2.3`, `scipy 1.15.2`, `opencv (cv2) 4.11.0`, `tensorstore 0.1.80`.
 4. **Julia environment (`julia +1.12 --project=.`):**
-   - Julia `1.12.x` (`1.12.6` / `1.12.7`) using the repository's `Project.toml` and `Manifest.toml` (`Zarr v0.10.1`, `CodecZstd v0.8.7`, `Interpolations`, `ImageTransformations`, `DiskArrays`, `OffsetArrays`, `Morton`).
+   - Julia `1.12.x` (`1.12.6` / `1.12.7`) pinned via the repository's committed `Project.toml` and `Manifest.toml` (`Zarr v0.10.0`, `CodecZstd v0.8.7`, `Interpolations v0.16.2`, `ImageTransformations v0.10.2`, `DiskArrays v0.4.19`, `OffsetArrays v1.17.0`, `StaticArrays v1.9.18`, `Morton v0.1.1`, `ProgressMeter v1.11.0`).
 
 ### Worktree Setup from Clean Git Clones
 ```zsh
-git checkout repro-aphid-final3
-# Ensure ./sofima and ./connectomics exist in the working directory at exact commits:
+git clone -b repro-aphid-final3 https://github.com/JaneliaSciComp/SOFIMA-scripts.git multisem
+cd multisem
+
+# Clone ./sofima (useme5 branch) and ./connectomics at exact pinned commits:
+git clone -b useme5 https://github.com/bjarthur/sofima.git ./sofima
 git -C ./sofima checkout 252d086a0b0083d21e2761ab175d1d01fa48cd03
+
+git clone https://github.com/google-research/connectomics.git ./connectomics
 git -C ./connectomics checkout ff3c8ae
-# Ensure Project.toml and Manifest.toml are instantiated for Julia 1.12:
+
+# Instantiate Project.toml and Manifest.toml for Julia 1.12:
 ~/.juliaup/bin/julia +1.12 --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
 
@@ -151,3 +157,10 @@ Maps 0-based Neuroglancer coordinates `x,y,z` at any pyramid level (`--level 0..
     --level 0 \
     10000,4000,10330
 ```
+
+### 5C. Minimal Files Needed to Reverse the Transforms
+To reverse-map coordinates from the aligned multiscale Zarr back to raw MultiSEM tiles, **you only need to retain the `*invmap*` Zarr directories—nothing else from intermediate stages is required**:
+1. Step 2 (`$OUT_ALIGN`): `invmap.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr`
+2. Step 1 (`$OUT_STITCH`): `stitched-invmap.s0.zarr` and `stitched-invmap-box.s0.zarr`
+
+Intermediate arrays such as `stitched.s0.zarr`, `stitched-mesh.s0.zarr`, `flow.*.zarr`, and `mesh.*.zarr` are **not** needed to invert coordinates once alignment and verification are complete.
