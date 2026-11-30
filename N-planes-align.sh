@@ -35,7 +35,7 @@ for z in $(seq $minz $nslices $maxz); do
     params=minz${z}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
 
     # n1 for 10 planes, n4 for 100 planes
-    bsub_flags=(-Pcellmap -n2 -gpu "num=1" -q gpu_l4 -W 1440)
+    bsub_flags=(-Pcellmap -n4 -gpu "num=1" -q gpu_l4 -W 1440)
     logfile=$basepath/flow.${params}.log
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags[@]} -oo $logfile \
