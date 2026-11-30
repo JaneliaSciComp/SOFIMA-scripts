@@ -62,8 +62,8 @@ const stride_int_min = parse.(Int, split(args["stride"],','))[end]
 const s_min = minimum(scales_int)
 const stride_scale_min = stride_int_min * (2^s_min)
 
-const sx = range(0, size(curr,1)-1, step=stride_scale_min)
-const sy = range(0, size(curr,2)-1, step=stride_scale_min)
+const sx = range(0, step=stride_scale_min, length=size(invmap,1))
+const sy = range(0, step=stride_scale_min, length=size(invmap,2))
 
 const warped = open_warp(args["basepath"], params)
 
