@@ -104,6 +104,9 @@ print("k =", k)
 print("nslices =", nslices)
 
 stride_int_min = [int(x) for x in args.stride.split(',')][-1]
+scales_int = [int(x) for x in args.scales.split(',')]
+s_min = min(scales_int)
+stride_scale_min = stride_int_min * (2**s_min)
 
 data = importlib.import_module(os.path.basename(data_loader))
 
@@ -121,10 +124,10 @@ xblock_flow = np.concatenate(xblock_flow, axis=1)
 
 map_box = bounding_box.BoundingBox(start=(0, 0, 0), size=xblock_flow.shape[1:][::-1])
 map2x_box = map_box.scale(0.5)
-xblk_stride = stride_int_min * 2
+xblk_stride = stride_scale_min * 2
 
 print(datetime.now(), 'downsampling xblocks')
-xblock_flow2 = map_utils.resample_map(xblock_flow, map_box, map2x_box, stride_int_min, xblk_stride,
+xblock_flow2 = map_utils.resample_map(xblock_flow, map_box, map2x_box, stride_scale_min, xblk_stride,
                                       parallelism=None, verbose=True)
 
 xblk_config = mesh.IntegrationConfig(dt=0.001, gamma=0.0, k0=0.001, k=0.1,
@@ -149,10 +152,10 @@ for z in range(xblock_flow2.shape[1]):
 xblk = np.concatenate(xblk, axis=1)
 
 print(datetime.now(), 'upsampling xblocks')
-xblk_upsampled = map_utils.resample_map(xblk, map2x_box, map_box, stride_int_min * 2, stride_int_min,
+xblk_upsampled = map_utils.resample_map(xblk, map2x_box, map_box, xblk_stride, stride_scale_min,
                                         parallelism=None, verbose=True)
 print(datetime.now(), 'inverting xblocks')
-xblk_inv = map_utils.invert_map(xblk_upsampled, map_box, map_box, stride_int_min,
+xblk_inv = map_utils.invert_map(xblk_upsampled, map_box, map_box, stride_scale_min,
                                 parallelism=None, verbose=True)
 
 print(datetime.now(), 'writing meshXcoarse')

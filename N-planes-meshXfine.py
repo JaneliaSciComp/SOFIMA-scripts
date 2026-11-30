@@ -107,6 +107,9 @@ print("k =", k)
 print("nslices =", nslices)
 
 stride_int_min = [int(x) for x in args.stride.split(',')][-1]
+scales_int = [int(x) for x in args.scales.split(',')]
+s_min = min(scales_int)
+stride_scale_min = stride_int_min * (2**s_min)
 
 data = importlib.import_module(os.path.basename(data_loader))
 
@@ -163,7 +166,7 @@ config = maps.ReconcileCrossBlockMaps.Config(
     last_inv='last_inv',
     main_inv='main_inv',
     z_map=z_map,
-    stride=stride_int_min,
+    stride=stride_scale_min,
     xy_overlap=0)
 
 print(datetime.now(), 'reconciling')
