@@ -144,7 +144,7 @@ for iz, z in enumerate(range(minz0, maxz + 1, nslices)):
     minz2 = max(z, minz)
     maxz2 = min(z + nslices - 1, maxz - 1)
     itarget = maxz2 - minz + 1
-    z_map[str(itarget)] = iz+1
+    z_map[str(itarget)] = iz
     last_inv[:, itarget:itarget+1, ...] = data.load_invmap(basepath, params, maxz2+1, maxz2+1, False)
 
 class ReconcileCrossBlockMaps(maps.ReconcileCrossBlockMaps):
