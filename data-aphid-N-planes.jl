@@ -8,7 +8,7 @@ create_mask(shape, chunkxy, basepath, params) =
         zcreate(UInt8, shape...;
                 path=joinpath(basepath, string("mask.",params,".zarr")),
                 chunks=(chunkxy,chunkxy,1),
-                fill_value=false,
+                fill_value=0x00,
                 compressor=Zarr.ZstdCompressor(level=3),
                 dimension_separator='/')
 
@@ -18,7 +18,7 @@ create_warp(shape, chunkxy, chunkz, basepath, params) =
         zcreate(UInt8, shape...;
                 path=joinpath(basepath, string("warped.",params,".zarr")),
                 chunks=(chunkxy,chunkxy,chunkz),
-                fill_value=0,
+                fill_value=0x00,
                 compressor=Zarr.ZstdCompressor(level=3),
                 dimension_separator='/')
 

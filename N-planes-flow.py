@@ -210,6 +210,7 @@ def _compute_flow(scales, patch_size, stride, prev_flows=None, pre_stride=None):
                                          pre_targeting_field = prev_flows[s][z-(min_z+1)][:2, ::] if prev_flows else None,
                                          pre_targeting_step = (pre_stride, pre_stride) if pre_stride else None))
       prev = curr
+      prev_mask = curr_mask
 
   return flows
 

@@ -75,5 +75,5 @@ end
 for z in min_z : max_z
     println(now(), " z = ", z);  flush(stdout)
     kernel = centered(ones((uniform,uniform)) ./ uniform^2)
-    masked[:,:,z] = doit(s0[:,:,z], args["scale"], args["high_pass"], kernel, args["threshold"], args["close"])
+    masked[:,:,z+1] = doit(s0[:,:,z+1], args["scale"], args["high_pass"], kernel, args["threshold"], args["close"])
 end
