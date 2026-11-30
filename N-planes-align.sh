@@ -70,18 +70,20 @@ done
 
 # flow
 mesh_dependency=
-for z in $(seq $minz $nslices $maxz); do
-    metadata=$((z==minz))
-    maxz2=$(( z+nslices-1 > maxz ? maxz : z+nslices-1 ))
+minz0=$(( minz / nslices * nslices ))
+for z in $(seq $minz0 $nslices $((maxz - 1))); do
+    minz2=$(( z < minz ? minz : z ))
+    maxz2=$(( z+nslices > maxz ? maxz : z+nslices ))
+    metadata=$((minz2==minz))
 
-    params=minz${z}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
+    params=minz${minz2}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
 
     # n1 for 10 planes, n4 for 100 planes
     logfile=$basepath/flow.${params}.log
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_flow[@]} -oo $logfile -w ${flow_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-flow.py $data_loader $basepath $z $maxz2 $scale $high_pass $uniform $threshold $close $patch_size $stride $scales $k0 $k $batch_size $metadata 0`
+        python -u ./N-planes-flow.py $data_loader $basepath $minz2 $maxz2 $scale $high_pass $uniform $threshold $close $patch_size $stride $scales $k0 $k $batch_size $metadata 0`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     mesh_dependency=${mesh_dependency}done\($jobid\)'&&'
 done
