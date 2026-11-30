@@ -115,10 +115,9 @@ params = 'patch'+patch_size+'.stride'+stride+'.scales'+args.scales.replace(",",'
 print(datetime.now(), 'loading xblocks')
 xblock_flow = []
 minz0 = (minz // nslices) * nslices
-for z in range(minz0, maxz + 1, nslices):
-    minz2 = max(z, minz)
-    maxz2 = min(z + nslices - 1, maxz)
-    xblock_flow.append(data.load_mesh(basepath, params, maxz2+1, maxz2+1, ""))
+for z in range(minz0, maxz, nslices):
+    maxz2 = min(z + nslices, maxz)
+    xblock_flow.append(data.load_mesh(basepath, params, maxz2, maxz2, ""))
 
 xblock_flow = np.concatenate(xblock_flow, axis=1)
 

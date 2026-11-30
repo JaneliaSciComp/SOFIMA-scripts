@@ -127,25 +127,27 @@ main = np.zeros(main_shape, dtype=xblk_upsampled.dtype)
 main_inv = np.zeros(main_shape, dtype=xblk_upsampled.dtype)
 
 minz0 = (minz // nslices) * nslices
-for z in range(minz0, maxz + 1, nslices):
+for z in range(minz0, maxz, nslices):
     minz2 = max(z, minz)
-    maxz2 = min(z + nslices - 1, maxz)
-    istart = minz2 + 1 - minz
-    iend = maxz2 + 1 - minz
-    main[:, istart:iend, ...] = data.load_mesh(basepath, params, minz2+1, maxz2, "")
-    main_inv[:, istart:iend, ...] = data.load_invmap(basepath, params, minz2+1, maxz2, False)
+    maxz2 = min(z + nslices, maxz)
+    m_end = maxz2 if maxz2 == maxz else maxz2 - 1
+    if minz2 + 1 <= m_end:
+        istart = minz2 + 1 - minz
+        iend = m_end + 1 - minz
+        main[:, istart:iend, ...] = data.load_mesh(basepath, params, minz2+1, m_end, "")
+        main_inv[:, istart:iend, ...] = data.load_invmap(basepath, params, minz2+1, m_end, False)
 
 print(datetime.now(), 'loading inverted last')
 last_inv = np.zeros((main.shape[0], maxz - minz + 1, *main.shape[2:]), dtype=main.dtype)
 
 z_map = {}
 minz0 = (minz // nslices) * nslices
-for iz, z in enumerate(range(minz0, maxz + 1, nslices)):
-    minz2 = max(z, minz)
-    maxz2 = min(z + nslices - 1, maxz - 1)
-    itarget = maxz2 - minz + 1
+for iz, z in enumerate(range(minz0, maxz, nslices)):
+    maxz2 = min(z + nslices, maxz)
+    itarget = maxz2 - minz
     z_map[str(itarget)] = iz
-    last_inv[:, itarget:itarget+1, ...] = data.load_invmap(basepath, params, maxz2+1, maxz2+1, False)
+    if maxz2 < maxz:
+        last_inv[:, itarget:itarget+1, ...] = data.load_invmap(basepath, params, maxz2, maxz2, False)
 
 class ReconcileCrossBlockMaps(maps.ReconcileCrossBlockMaps):
   def _open_volume(self, path: str):

@@ -91,9 +91,9 @@ done
 # mesh
 invmap_dependency=
 minz0=$(( minz / nslices * nslices ))  # align slices
-for z in $(seq $minz0 $nslices $maxz); do
+for z in $(seq $minz0 $nslices $((maxz - 1))); do
     minz2=$(( z < minz ? minz : z ))
-    maxz2=$(( z+nslices-1 > maxz ? maxz : z+nslices-1 ))
+    maxz2=$(( z+nslices > maxz ? maxz : z+nslices ))
     metadata=$((minz2==minz))
 
     params=minz${minz2}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
@@ -110,17 +110,19 @@ done
 
 # invmap
 meshXcoarse_dependency=
-for z in $(seq $minz $nslices $maxz); do
-    metadata=$((z==minz))
-    maxz2=$(( z+nslices-1 > maxz ? maxz : z+nslices-1 ))
+minz0=$(( minz / nslices * nslices ))
+for z in $(seq $minz0 $nslices $((maxz - 1))); do
+    minz2=$(( z < minz ? minz : z ))
+    maxz2=$(( z+nslices > maxz ? maxz : z+nslices ))
+    metadata=$((minz2==minz))
 
-    params=minz${z}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
+    params=minz${minz2}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
 
     logfile=$basepath/invmap.${params}.log
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_invmap[@]} -oo $logfile -w ${invmap_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-invmap.py $data_loader $basepath $z $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 0`
+        python -u ./N-planes-invmap.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 0`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     meshXcoarse_dependency=${meshXcoarse_dependency}done\($jobid\)'&&'
 done
@@ -130,7 +132,7 @@ params=minz${minz}.maxz${maxz}.patch${patch_size}.stride${stride}.scales${scales
 # meshXcoarse
 meshXfine_dependency=
 logfile=$basepath/meshXcoarse.${params}.log
-bsub_stdout=`bsub ${bsub_flags_meshXfine[@]} -oo $logfile -w ${meshXcoarse_dependency%&&} \
+bsub_stdout=`bsub ${bsub_flags_meshXcoarse[@]} -oo $logfile -w ${meshXcoarse_dependency%&&} \
     conda run -n multi-sem --no-capture-output \
     python -u ./N-planes-meshXcoarse.py $data_loader $basepath $minz $maxz $patch_size $stride $scales $k0 $k $nslices`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
@@ -147,17 +149,19 @@ invmapX_dependency=${invmapX_dependency}done\($jobid\)'&&'
 
 # invmapX
 warp_dependency=
-for z in $(seq $minz $nslices $maxz); do
-    metadata=$((z==minz))
+minz0=$(( minz / nslices * nslices ))
+for z in $(seq $minz0 $nslices $maxz); do
+    minz2=$(( z < minz ? minz : z ))
     maxz2=$(( z+nslices-1 > maxz ? maxz : z+nslices-1 ))
+    metadata=$((minz2==minz))
 
-    params=minz${z}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
+    params=minz${minz2}.maxz${maxz2}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
 
     logfile=$basepath/invmapX.${params}.log
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_invmap[@]} -oo $logfile -w ${invmapX_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-invmap.py $data_loader $basepath $z $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 1`
+        python -u ./N-planes-invmap.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 1`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     warp_dependency=${warp_dependency}done\($jobid\)'&&'
 done
@@ -196,7 +200,7 @@ bsub_stdout=`bsub ${bsub_flags_multiscale[@]} -oo $logfile -w ${multiscale_depen
     conda run -n multi-sem --no-capture-output \
     python -u ./multiscale.py $basepath warped.$params.zarr multiscale.$params.zarr 4 $chunkxy $chunkz`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
-mv_dependency=\($jobid\)
+mv_dependency=done\($jobid\)
 logfile=$basepath/cp.${params}.log
 bsub_stdout=`bsub ${bsub_flags_mv[@]} -oo $logfile -w $mv_dependency \
     mv $basepath/warped.$params.zarr $basepath/multiscale.$params.zarr/s0`
