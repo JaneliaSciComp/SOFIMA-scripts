@@ -77,12 +77,20 @@ OUT_STITCH=/nrs/cellmap/arthurb/aphid/final
 - `chunk_size = 1024` (`stitched.s0.zarr` chunks `[1, 1024, 1024]`)
 - `overlaps = 100,200` (in `s0` pixels)
 
-### 3B. Per-Slice Fallback Overrides (`6` slices)
-Six 0-based slices were re-stitched (Feb 18 – Mar 12, 2026, commit `bf7d02a` / `3fe56cf`) with smaller `patch_size = 32`, tighter left/right margins `150,50,50,10`, and `overlaps = 100,200,400,800`:
+### 3B. Per-Slice Fallback Overrides (`13` wider-overlap + `6` smaller-patch slices)
+Wait for Step 3A to complete (so `$OUT_STITCH/stitched.s0.zarr/.zarray` already exists, causing `1-plane-stitch.sh` to set `write_metadata=0` automatically).
 
-- **`z = 5528, 15990, 15991, 16004, 16005, 16068`**
+1. **13 wider-overlap slices (`patch_size = 64`, `margins = 150,50,150,50`, `overlaps = 100,200,400,800`)** — re-stitched Jan 23, 2026 (commit `3a79078`) after `overlaps = 100,200` returned `inf` coarse offsets:
+   - **`z = 2111, 2129, 2137, 2172, 2523, 2988, 3369, 3792, 4132, 4525, 4780, 7819, 9394`**
 
-Wait for Step 3A to complete (so `$OUT_STITCH/stitched.s0.zarr/.zarray` already exists, causing `1-plane-stitch.sh` to set `write_metadata=0` automatically), then run:
+```zsh
+for z in 2111 2129 2137 2172 2523 2988 3369 3792 4132 4525 4780 7819 9394; do
+    ./1-plane-stitch.sh 1 64 4 0.01 0.1 150,50,150,50 $z $z $OUT_STITCH 1024 100,200,400,800
+done
+```
+
+2. **6 smaller-patch slices (`patch_size = 32`, `margins = 150,50,50,10`, `overlaps = 100,200,400,800`)** — re-stitched Feb 18 – Mar 12, 2026 (commit `bf7d02a` / `3fe56cf`) for slices that still returned `inf` coarse offsets at `patch_size = 64`:
+   - **`z = 5528, 15990, 15991, 16004, 16005, 16068`**
 
 ```zsh
 for z in 5528 15990 15991 16004 16005 16068; do
