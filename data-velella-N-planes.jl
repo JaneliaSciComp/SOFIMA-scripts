@@ -50,7 +50,7 @@ function load_data(basepath, s)
     VelellaVolume(s, (nx, ny, zmax + 1), chunksize)
 end
 
-load_invmap(basepath, params) = zopen(joinpath(basepath, string("invmap.",params,".zarr")))
+load_invmap(basepath, params) = zopen(joinpath(basepath, string("invmapX.",params,".zarr")))
 
 create_mask(shape, chunkxy, basepath, params) =
         zcreate(UInt8, shape...;
