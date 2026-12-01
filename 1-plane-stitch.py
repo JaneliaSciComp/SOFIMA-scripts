@@ -76,6 +76,11 @@ parser.add_argument(
     help="of the zarr output",
 )
 parser.add_argument(
+    "--overlaps",
+    default="100,200,400,800",
+    help="comma-separated tile overlaps (in s0 pixels) to test during coarse rigid stitching",
+)
+parser.add_argument(
     "--z-range",
     default=None,
     help="optional min_z,max_z batch range recorded in .zattrs provenance",
@@ -100,6 +105,7 @@ margins = tuple(int(x) for x in args.margins.split(','))
 outpath = args.outpath
 write_metadata = args.write_metadata
 chunk_size = args.chunk_size
+overlaps_s0 = tuple(int(x) for x in args.overlaps.split(','))
 
 print("data_loader =", data_loader)
 print("z =", z)
@@ -112,6 +118,7 @@ print("margins =", margins)
 print("outpath =", outpath)
 print("write_metadata =", write_metadata)
 print("chunk_size =", chunk_size)
+print("overlaps_s0 =", overlaps_s0)
 
 data = importlib.import_module(os.path.basename(data_loader))
 
@@ -122,8 +129,8 @@ tile_map = data.load_data(planepath, scale_int)
 print(datetime.now(), 'compute coarse offsets')
 from sofima import stitch_rigid
 cx, cy = stitch_rigid.compute_coarse_offsets(data.tile_space, tile_map,
-            overlaps_xy=(tuple(x//2**scale_int for x in (100, 200, 400, 800)),
-                         tuple(x//2**scale_int for x in (100, 200, 400, 800))),
+            overlaps_xy=(tuple(x//2**scale_int for x in overlaps_s0),
+                         tuple(x//2**scale_int for x in overlaps_s0)),
             min_overlap=patch_size)
 if np.any(np.isinf(cx)) or np.any(np.isinf(cy)):
     print("ERROR: some coarse offsets are infinite! exiting")
@@ -229,29 +236,42 @@ stitched, _ = warp.render_tiles(tile_map0, meshes, margin_overrides=margin_overr
 print(datetime.now(), 'save plane')
 data.save_plane(outpath, z, stitched, write_metadata, chunk_size)
 
+if hasattr(data, 'save_mesh'):
+    print(datetime.now(), 'save mesh and invmap')
+    any_tile0 = next(iter(tile_map0.values()))
+    data.save_mesh(outpath, z, meshes, any_tile0.shape, stride * 2**scale_int, margins, write_metadata)
+
 record_prov = write_metadata if args.record_provenance is None else args.record_provenance
 if record_prov:
     import provenance
     z_range = [int(v) for v in args.z_range.split(',')] if args.z_range else [z, z]
+    prov_params = {
+        "data_loader": data_loader,
+        "z_range": z_range,
+        "scale": scale_int,
+        "patch_size": patch_size,
+        "stride": stride,
+        "k0": k0,
+        "k": k,
+        "margins": list(margins),
+        "overlaps_s0": list(overlaps_s0),
+        "chunk_size": chunk_size,
+        "clean_flow": {"min_peak_ratio": 1.4, "min_peak_sharpness": 1.4, "max_deviation": 5, "max_magnitude": 0},
+        "reconcile_flows": {"min_patch_size": 10, "max_gradient": -1, "max_deviation": -1},
+        "loader_metadata": provenance.extract_loader_metadata(data),
+    }
     provenance.record_zarr_provenance(
         os.path.join(outpath, "stitched.s0.zarr"),
         stage="1-plane-stitch",
-        parameters={
-            "data_loader": data_loader,
-            "z_range": z_range,
-            "scale": scale_int,
-            "patch_size": patch_size,
-            "stride": stride,
-            "k0": k0,
-            "k": k,
-            "margins": list(margins),
-            "overlaps_s0": [100, 200, 400, 800],
-            "chunk_size": chunk_size,
-            "clean_flow": {"min_peak_ratio": 1.4, "min_peak_sharpness": 1.4, "max_deviation": 5, "max_magnitude": 0},
-            "reconcile_flows": {"min_patch_size": 10, "max_gradient": -1, "max_deviation": -1},
-            "loader_metadata": provenance.extract_loader_metadata(data),
-        },
+        parameters=prov_params,
     )
+    if hasattr(data, 'save_mesh'):
+        for zname in ("stitched-mesh.s0.zarr", "stitched-invmap.s0.zarr", "stitched-invmap-box.s0.zarr"):
+            provenance.record_zarr_provenance(
+                os.path.join(outpath, zname),
+                stage="1-plane-stitch",
+                parameters=prov_params,
+            )
 
 print(datetime.now(), 'finished!')
 
