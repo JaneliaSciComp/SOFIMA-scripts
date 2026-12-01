@@ -104,7 +104,8 @@ def save_mesh(outpath, z, meshes, tile_shape_s0_yx, stride_s0, margins, write_me
     _, _, my, mx = mesh_plane.shape
     map_box = bounding_box.BoundingBox(start=(0, 0, 0), size=(mx, my, 1))
 
-    inv_pad_h, inv_pad_w = 1280, 1152
+    inv_pad_h = int(np.ceil((img_h / stride_s0 + 240) / 64)) * 64
+    inv_pad_w = int(np.ceil((img_w / stride_s0 + 240) / 64)) * 64
     inv_plane = np.full((len(tile_keys), 2, inv_pad_h, inv_pad_w), np.nan, dtype='<f4')
     box_plane = np.zeros((len(tile_keys), 9), dtype='<i4')
 

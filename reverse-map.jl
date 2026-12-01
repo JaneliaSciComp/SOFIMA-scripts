@@ -1,27 +1,67 @@
 using ArgParse, Zarr, Interpolations, StaticArrays, JSON
 
-const TILE_IDS = ["0-0-0", "0-0-1", "0-0-2", "0-1-0", "0-1-1", "0-1-2"]
-const TILE_KEYS_XY = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)]
+function infer_stride_align(invmap_path::AbstractString, params::AbstractString)
+    zattrs_path = joinpath(invmap_path, ".zattrs")
+    if isfile(zattrs_path)
+        attrs = JSON.parsefile(zattrs_path)
+        prov = get(attrs, "provenance", nothing)
+        if prov isa AbstractDict
+            runs = get(prov, "runs", Any[])
+            if !isempty(runs)
+                p = get(last(runs), "parameters", Dict{String,Any}())
+                haskey(p, "stride_scale_min") && return Int(p["stride_scale_min"])
+            end
+        end
+    end
+    m_st = match(r"(?:^|\.)stride([0-9,]+)", params)
+    m_sc = match(r"(?:^|\.)scales([0-9,]+)", params)
+    if m_st !== nothing && m_sc !== nothing
+        stride_min = parse(Int, last(split(m_st.captures[1], ',')))
+        sc_str = m_sc.captures[1]
+        s_min = occursin(',', sc_str) ?
+            minimum(parse.(Int, split(sc_str, ','))) :
+            minimum(parse.(Int, string.(collect(sc_str))))
+        return stride_min * (2 ^ s_min)
+    end
+    error("Could not infer stride_align from $zattrs_path or params='$params'; pass --stride-align explicitly.")
+end
+
+function load_stitch_tile_metadata(invmap_stitch_path::AbstractString, num_tiles::Int)
+    zattrs_path = joinpath(invmap_stitch_path, ".zattrs")
+    if isfile(zattrs_path)
+        attrs = JSON.parsefile(zattrs_path)
+        if haskey(attrs, "tile_ids") && haskey(attrs, "tile_keys_xy") && haskey(attrs, "tile_shape_s0_yx")
+            tile_ids = String.(attrs["tile_ids"])
+            tile_keys_xy = [Tuple{Int,Int}(Int.(k)) for k in attrs["tile_keys_xy"]]
+            sh = Int.(attrs["tile_shape_s0_yx"])
+            return tile_ids, tile_keys_xy, (sh[1], sh[2])
+        end
+    end
+    error("Missing tile metadata (tile_ids, tile_keys_xy, tile_shape_s0_yx) in $zattrs_path; pass --tile-shape-yx / --tile-grid-yx.")
+end
 
 """
-    reverse_map_point(x_s0, y_s0, z_0based, curr_size_xy, invmap_align, invmap_stitch, box_stitch;
-                      stride_align=32, tile_size_yx=(8250, 7042))
+    reverse_map_point(x_s0, y_s0, z_0based, invmap_align;
+                      stride_align, invmap_stitch=nothing, box_stitch=nothing,
+                      tile_ids=nothing, tile_keys_xy=nothing, tile_size_yx=nothing)
 
 Maps a 0-based `(x_s0, y_s0, z_0based)` point in the final aligned `s0` Zarr:
-  1. Through Step 2 `invmap_align` (`invmapX` or `invmap`, using the exact `BSpline(Linear())`
-     + `sx, sy` logic from `N-planes-warp.jl` + `warp.jl`) to 0-based `(x_stitched, y_stitched)`
-     in `stitched.s0.zarr`.
-  2. Through Step 1 `invmap_stitch` + `box_stitch` (reverse painter's order across tiles 6:-1:1)
-     to 0-based `(tile_id, x_raw, y_raw)` in the raw unstitched MultiSEM HDF5 tile.
+  1. Through Step 2 `invmap_align` (`invmapX` or `invmap`, matching `N-planes-warp.jl` + `warp.jl`)
+     to 0-based `(x_plane, y_plane)` in the pre-alignment plane (`stitched.s0.zarr` or single-tile slice).
+  2. If `invmap_stitch` is provided, through Step 1 `invmap_stitch` + `box_stitch` (reverse painter's
+     order `N_tiles:-1:1`) to 0-based `(tile_id, x_raw, y_raw)` in the raw MultiSEM HDF5 tile;
+     otherwise returns single-tile coordinates `("0-0-0", x_plane, y_plane)`.
 """
-function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int,
-                           curr_size_xy::Tuple{Int,Int},
-                           invmap_align, invmap_stitch, box_stitch;
-                           stride_align::Int=32,
-                           tile_size_yx::Tuple{Int,Int}=(8250, 7042))
+function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int, invmap_align;
+                           stride_align::Int,
+                           invmap_stitch=nothing,
+                           box_stitch=nothing,
+                           tile_ids::Union{Nothing,Vector{String}}=nothing,
+                           tile_keys_xy::Union{Nothing,Vector{Tuple{Int,Int}}}=nothing,
+                           tile_size_yx::Union{Nothing,Tuple{Int,Int}}=nothing)
     z_jl = z_0based + 1
 
-    # Step 2: final aligned s0 -> stitched.s0 (exact mirror of N-planes-warp.jl + warp.jl)
+    # Step 2: final aligned s0 -> pre-Z-alignment plane (exact mirror of N-planes-warp.jl + warp.jl)
     sx = range(0, step=stride_align, length=size(invmap_align, 1))
     sy = range(0, step=stride_align, length=size(invmap_align, 2))
     inv_x = Float32.(invmap_align[:, :, z_jl, 1])
@@ -35,13 +75,29 @@ function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int,
     x_stitched = Float64(x_s0) + dx
     y_stitched = Float64(y_s0) + dy
 
+    if invmap_stitch === nothing
+        return Dict(
+            "z" => z_0based,
+            "final_s0_xy" => [Float64(x_s0), Float64(y_s0)],
+            "pre_align_s0_xy" => [x_stitched, y_stitched],
+            "raw_tile" => Dict(
+                "tile_index" => 1,
+                "tile_id" => "0-0-0",
+                "tile_xy" => [0, 0],
+                "x_raw" => x_stitched,
+                "y_raw" => y_stitched,
+            ),
+        )
+    end
+
     # Step 1: stitched.s0 -> raw unstitched tile (0-based x_raw, y_raw)
     img_h, img_w = tile_size_yx
-    box_z = box_stitch[:, :, z_jl]  # Zarr.jl reverses [nz, 6, 9] -> (9, 6, nz)
-    inv1_z = invmap_stitch[:, :, :, :, z_jl]  # [nz, 6, 2, H_pad, W_pad] -> (W_pad, H_pad, 2, 6, nz)
+    box_z = box_stitch[:, :, z_jl]            # Zarr.jl reverses [nz, N, 9] -> (9, N, nz)
+    inv1_z = invmap_stitch[:, :, :, :, z_jl]  # [nz, N, 2, H_pad, W_pad] -> (W_pad, H_pad, 2, N, nz)
+    n_tiles = size(box_z, 2)
 
     chosen = nothing
-    for t in 6:-1:1
+    for t in n_tiles:-1:1
         x0, y0, w, h, st, mt, mb, ml, mr = Int.(box_z[:, t])
         st <= 0 && error("Uninitialized stitched-invmap-box at z=$z_0based")
         # render_tiles out_box spans [x0 + st, x0 + (w - 1)*st)
@@ -55,8 +111,8 @@ function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int,
             if (ml <= x_raw < img_w - (mr + 1)) && (mt <= y_raw < img_h - (mb + 1))
                 chosen = Dict(
                     "tile_index" => t,
-                    "tile_id" => TILE_IDS[t],
-                    "tile_xy" => collect(TILE_KEYS_XY[t]),
+                    "tile_id" => tile_ids[t],
+                    "tile_xy" => collect(tile_keys_xy[t]),
                     "x_raw" => x_raw,
                     "y_raw" => y_raw,
                 )
@@ -77,25 +133,57 @@ if abspath(PROGRAM_FILE) == @__FILE__
     s = ArgParseSettings()
     @add_arg_table! s begin
         "--align-basepath"
+            help = "Directory containing invmapX.<params>.zarr or invmap.<params>.zarr"
             required = true
         "--stitch-basepath"
-            required = true
+            help = "Directory containing stitched-invmap.s0.zarr and stitched-invmap-box.s0.zarr (omit for single-tile stacks)"
+            default = ""
         "--params"
-            default = "patch256,128,64.stride64,32,16.scales12.k00.01.k0.1"
+            help = "Alignment parameter string (e.g. patch256,128,64.stride64,32,16.scales12.k00.01.k0.1)"
+            required = true
         "--level"
+            help = "Multiscale pyramid level of input points (0 for s0, 1 for s1, ...)"
             arg_type = Int
             default = 0
+        "--stride-align"
+            help = "Override Step 2 invmap grid stride in s0 pixels (0 = infer from .zattrs or --params)"
+            arg_type = Int
+            default = 0
+        "--tile-shape-yx"
+            help = "Fallback raw s0 tile height,width (e.g. 8250,7042) if stitched-invmap.s0.zarr/.zattrs is absent"
+            default = ""
+        "--tile-grid-yx"
+            help = "Fallback tile grid rows,cols (e.g. 2,3 -> tile IDs 0-r-c) if stitched-invmap.s0.zarr/.zattrs is absent"
+            default = ""
         "points"
             nargs = '+'
             help = "0-based points formatted as x,y,z (Neuroglancer order)"
     end
     args = parse_args(ARGS, s)
-    curr = zopen(joinpath(args["stitch-basepath"], "stitched.s0.zarr"))
+
     invx_path = joinpath(args["align-basepath"], string("invmapX.", args["params"], ".zarr"))
     inv_path = isdir(invx_path) ? invx_path : joinpath(args["align-basepath"], string("invmap.", args["params"], ".zarr"))
     inv2 = zopen(inv_path)
-    inv1 = zopen(joinpath(args["stitch-basepath"], "stitched-invmap.s0.zarr"))
-    box1 = zopen(joinpath(args["stitch-basepath"], "stitched-invmap-box.s0.zarr"))
+    stride_align = args["stride-align"] > 0 ? args["stride-align"] : infer_stride_align(inv_path, args["params"])
+
+    inv1, box1, tile_ids, tile_keys_xy, tile_size_yx = if !isempty(args["stitch-basepath"])
+        inv1_path = joinpath(args["stitch-basepath"], "stitched-invmap.s0.zarr")
+        box1_path = joinpath(args["stitch-basepath"], "stitched-invmap-box.s0.zarr")
+        ia = zopen(inv1_path)
+        ba = zopen(box1_path)
+        t_ids, t_keys, t_sz = if !isempty(args["tile-shape-yx"]) && !isempty(args["tile-grid-yx"])
+            r_cnt, c_cnt = parse.(Int, split(args["tile-grid-yx"], ','))
+            th, tw = parse.(Int, split(args["tile-shape-yx"], ','))
+            keys = [(x, y) for y in 0:(r_cnt - 1) for x in 0:(c_cnt - 1)]
+            ids = ["0-$y-$x" for (x, y) in keys]
+            ids, keys, (th, tw)
+        else
+            load_stitch_tile_metadata(inv1_path, size(ba, 2))
+        end
+        ia, ba, t_ids, t_keys, t_sz
+    else
+        nothing, nothing, nothing, nothing, nothing
+    end
 
     scale_f = 2 ^ args["level"]
     trans = scale_f / 2.0 - 0.5
@@ -105,7 +193,15 @@ if abspath(PROGRAM_FILE) == @__FILE__
         xs0 = px * scale_f + trans
         ys0 = py * scale_f + trans
         zs0 = round(Int, pz * scale_f + trans)
-        push!(out, reverse_map_point(xs0, ys0, zs0, (size(curr, 1), size(curr, 2)), inv2, inv1, box1))
+        push!(out, reverse_map_point(
+            xs0, ys0, zs0, inv2;
+            stride_align=stride_align,
+            invmap_stitch=inv1,
+            box_stitch=box1,
+            tile_ids=tile_ids,
+            tile_keys_xy=tile_keys_xy,
+            tile_size_yx=tile_size_yx,
+        ))
     end
     println(JSON.json(out, 2))
 end
