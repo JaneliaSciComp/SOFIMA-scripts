@@ -169,6 +169,8 @@ def _compute_flow(scales, patch_size, stride, prev_flows=None, pre_stride=None):
   _prev = data.load_data(basepath, min_z, 0)
   prev = {s:_prev if s==0 else downscale_local_mean(_prev, (2**s,2**s)) for s in scales}
   _prev_mask = data.load_mask(basepath, params, min_z)
+  if _prev_mask is not None:
+    _prev_mask = _prev_mask.astype(bool)
   prev_mask = {s:_prev_mask if s==0 or _prev_mask is None else _prev_mask[::2**s,::2**s] for s in scales}
   if 0 not in scales:
     del _prev
@@ -191,6 +193,8 @@ def _compute_flow(scales, patch_size, stride, prev_flows=None, pre_stride=None):
       _curr = fs.pop().result()
       curr = {s:_curr if s==0 else downscale_local_mean(_curr, (2**s,2**s)) for s in scales}
       _curr_mask = fs_mask.pop().result()
+      if _curr_mask is not None:
+        _curr_mask = _curr_mask.astype(bool)
       curr_mask = {s:_curr_mask if s==0 or _curr_mask is None else _curr_mask[::2**s,::2**s] for s in scales}
       if 0 not in scales:
         del _curr
@@ -206,10 +210,12 @@ def _compute_flow(scales, patch_size, stride, prev_flows=None, pre_stride=None):
                                          batch_size = batch_size,
                                          pre_mask = prev_mask[s],
                                          post_mask = curr_mask[s],
-                                         mask_only_for_patch_selection=True,
+                                         mask_only_for_patch_selection=False,
+                                         max_masked=0.5,
                                          pre_targeting_field = prev_flows[s][z-(min_z+1)][:2, ::] if prev_flows else None,
                                          pre_targeting_step = (pre_stride, pre_stride) if pre_stride else None))
       prev = curr
+      prev_mask = curr_mask
 
   return flows
 
@@ -229,6 +235,8 @@ for s in scales_int:
     # Pad to account for the edges of the images where there is insufficient context to estimate flow.
     pad = patch_size_int[-1] // 2 // stride_int[-1]
     flows = np.pad(flows, [[0, 0], [0, 0], [pad, pad], [pad, pad]], constant_values=np.nan)
+    if s == min(scales_int):
+        masked_nodes = np.isnan(flows[0])
 
     fN[s] = flow_utils.clean_flow(flows, min_peak_ratio=1.6, min_peak_sharpness=1.6,
                                   max_magnitude=80, max_deviation=20)
@@ -300,6 +308,7 @@ for s in scales_int:
 
 final_flow = flow_utils.reconcile_flows(tuple(fN_hires[k] for k in scales_int),
         max_gradient=0, max_deviation=20, min_patch_size=400)
+final_flow[:, masked_nodes] = np.nan
 
 '''
 # Plot (left to right): high res. flow, upsampled low res. flow, combined flow to use for alignment.

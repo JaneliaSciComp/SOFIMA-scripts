@@ -111,8 +111,11 @@ params = 'patch'+patch_size+'.stride'+stride+'.scales'+args.scales.replace(",",'
 
 flow = data.load_flow(basepath, params, z0)
 
+s_min = min(scales_int)
+stride_scale_min = stride_int_min * (2**s_min)
+
 config = mesh.IntegrationConfig(dt=0.001, gamma=0.0, k0=k0, k=k,
-                                stride=(stride_int_min, stride_int_min),
+                                stride=(stride_scale_min, stride_scale_min),
                                 num_iters=1000, max_iters=100000,
                                 stop_v_max=0.005, dt_max=1000, start_cap=0.01,
                                 final_cap=10, prefer_orig_order=True)
@@ -120,12 +123,7 @@ config = mesh.IntegrationConfig(dt=0.001, gamma=0.0, k0=k0, k=k,
 solved = np.zeros_like(flow[:, 0:1, ...])
 origin = jnp.array([0., 0.])
 
-s_min = min(scales_int)
-stride_scale_min = stride_int_min * (2**s_min)
-
-fid = data.create_mesh(solved.shape, basepath, params, write_metadata)
-if write_metadata:
-  data.write_mesh_plane(fid, solved, z0)
+fid = data.create_mesh(solved.shape, basepath, params, write_metadata, "")
 
 print(datetime.now(), 'composing maps')
 for z in range(z0+1, z1+1) if z0 < z1 else range(z0-1, z1-1, -1):

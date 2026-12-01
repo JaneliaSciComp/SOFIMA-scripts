@@ -50,12 +50,13 @@ def load_flow(basepath, params, z):
         'open': True,
         }).result()[:,z:z+1,...].read().result()
 
-def create_mesh(shape, basepath, params, write_metadata):
+def create_mesh(shape, basepath, params, write_metadata, X):
     r = requests.get(f"{url}/zValues")
     nz = int(float(r.text[1:-1].split(',')[-1]))
+    filename = 'mesh' + X + '.'
     return ts.open({
         'driver': 'zarr',
-        'kvstore': {"driver":"file", "path":os.path.join(basepath, 'mesh.'+params+'.zarr')},
+        'kvstore': {"driver":"file", "path":os.path.join(basepath, filename+params+'.zarr')},
         'metadata': {
             "compressor":{"id":"zstd","level":3},
             "shape":[shape[0],nz,*shape[2:]],
@@ -73,19 +74,21 @@ def create_mesh(shape, basepath, params, write_metadata):
 def write_mesh_plane(fid, plane, z):
     return fid[:,z:z+1,...].write(plane).result()
 
-def load_mesh(basepath, params, z0, z1):
+def load_mesh(basepath, params, z0, z1, X):
+    filename = 'mesh' + X + '.'
     return ts.open({
         'driver': 'zarr',
-        'kvstore': {"driver":"file", "path":os.path.join(basepath, 'mesh.'+params+'.zarr')},
+        'kvstore': {"driver":"file", "path":os.path.join(basepath, filename+params+'.zarr')},
         'open': True,
         }).result()[:,z0:z1+1,...].read().result()
 
-def create_invmap(shape, basepath, params, write_metadata):
+def create_invmap(shape, basepath, params, write_metadata, X):
     r = requests.get(f"{url}/zValues")
     nz = int(float(r.text[1:-1].split(',')[-1]))
+    filename = 'invmap.' if not X else 'invmapX.'
     return ts.open({
         'driver': 'zarr',
-        'kvstore': {"driver":"file", "path":os.path.join(basepath, 'invmap.'+params+'.zarr')},
+        'kvstore': {"driver":"file", "path":os.path.join(basepath, filename+params+'.zarr')},
         'metadata': {
             "compressor":{"id":"zstd","level":3},
             "shape":[shape[0],nz,*shape[2:]],
@@ -103,12 +106,19 @@ def create_invmap(shape, basepath, params, write_metadata):
 def write_invmap_plane(fid, plane, z):
     return fid[:,z:z+1,...].write(plane).result()
 
-def load_invmap(basepath, params, z0, z1):
+def load_invmap(basepath, params, z0, z1, X):
+    filename = 'invmap.' if not X else 'invmapX.'
     return ts.open({
         'driver': 'zarr',
-        'kvstore': {"driver":"file", "path":os.path.join(basepath, 'invmap.'+params+'.zarr')},
+        'kvstore': {"driver":"file", "path":os.path.join(basepath, filename+params+'.zarr')},
         'open': True,
         }).result()[:,z0:z1+1,...].read().result()
+
+def save_mesh_coarse(data, basepath, params, X):
+    np.save(os.path.join(basepath, "mesh"+X+"."+params+".npy"), data)
+
+def load_mesh_coarse(basepath, params, X):
+    return np.load(os.path.join(basepath, "mesh"+X+"."+params+".npy"))
 
 def create_warp(shape, chunkxy, chunkz, basepath, params, write_metadata):
     r = requests.get(f"{url}/zValues")

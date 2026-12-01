@@ -70,6 +70,11 @@ parser.add_argument(
     type=int,
     help="whether to write the zarr metadata for not"
 )
+parser.add_argument(
+    "X",
+    type=int,
+    help=""
+)
 
 args = parser.parse_args()
 
@@ -83,9 +88,11 @@ k0 = args.k0
 k = args.k
 parallelism = args.parallelism
 write_metadata = args.write_metadata
+X = args.X
 
 stride_int_min = [int(x) for x in args.stride.split(',')][-1]
 scales_int = [int(x) for x in args.scales.split(',')]
+X = X==1
 
 print("data_loader =", data_loader)
 print("basepath =", basepath)
@@ -98,24 +105,30 @@ print("k0 =", k0)
 print("k =", k)
 print("parallelism =", parallelism)
 print("write_metadata =", write_metadata)
+print("X =", X)
 
 data = importlib.import_module(os.path.basename(data_loader))
 
 params = 'patch'+patch_size+'.stride'+stride+'.scales'+args.scales.replace(",",'')+'.k0'+str(k0)+'.k'+str(k)
 
-mesh = data.load_mesh(basepath, params, min_z, max_z)
+z_start = min_z if X else min_z + 1
+z_stop = max_z
+
+print(datetime.now(), 'loading mesh')
+mesh = data.load_mesh(basepath, params, z_start, z_stop, "Xfine" if X else "")
 
 boxMx = bounding_box.BoundingBox(start=(0, 0, 0), size=(mesh.shape[-1], mesh.shape[-2], 1))
 
 s_min = min(scales_int)
 stride_scale_min = stride_int_min * (2**s_min)
 
-fid = data.create_invmap(mesh.shape, basepath, params, write_metadata)
+print(datetime.now(), 'creating inverted map')
+fid = data.create_invmap(mesh.shape, basepath, params, write_metadata, X)
 
 print(datetime.now(), 'inverting map')
 invmap = map_utils.invert_map(mesh, boxMx, boxMx, stride_scale_min,
                               parallelism=parallelism, verbose=True)
 
 print(datetime.now(), 'saving inverted map')
-for z in range(min_z, max_z+1):
-    data.write_invmap_plane(fid, invmap[:, z-min_z : z-min_z+1, ...], z)
+for z in range(z_start, z_stop + 1):
+    data.write_invmap_plane(fid, invmap[:, z - z_start : z - z_start + 1, ...], z)
