@@ -2,9 +2,22 @@ using Zarr, NPZ, HTTP, HDF5, DiskArrays, JSON
 
 const url = "http://em-services-1.int.janelia.org:8080/render-ws/v1/owner/cellmap/project/jrc_velella_b8_1/stack/v3_acquire"
 
+function _http_get_text(req_url::AbstractString; retries::Int=5)
+    for attempt in 1:retries
+        try
+            r = HTTP.get(req_url; readtimeout=30, connect_timeout=30, retry=false)
+            return String(r.body)
+        catch
+            attempt == retries && rethrow()
+            sleep(1.5 * (2.0 ^ (attempt - 1)))
+        end
+    end
+    error("Unreachable")
+end
+
 function get_tilepath(Z; url=url)
-    r = HTTP.get("$(url)/zRange/$(Z),$(Z)/layoutFile?format=SCHEFFER")
-    lines = split(String(r.body), '\n')
+    body = _http_get_text("$(url)/zRange/$(Z),$(Z)/layoutFile?format=SCHEFFER")
+    lines = split(body, '\n')
     s = Set(replace(line, r"\?.*" => "")[12:end] for line in lines[2:end-1])
     @assert length(s) == 1 "Expected exactly one unique path"
     return first(s)
@@ -36,8 +49,7 @@ function DiskArrays.readblock!(v::VelellaVolume, aout, r::AbstractUnitRange...)
 end
 
 function load_data(basepath, s)
-    r = HTTP.get(url)
-    meta = JSON.parse(String(r.body))
+    meta = JSON.parse(_http_get_text(url))
     zmax = Int(meta["stats"]["stackBounds"]["maxZ"])
 
     planepath = get_tilepath(zmax)

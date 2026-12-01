@@ -1,4 +1,5 @@
 import os
+import time
 import requests
 import re
 import h5py
@@ -8,12 +9,26 @@ import tensorstore as ts
 
 url='http://em-services-1.int.janelia.org:8080/render-ws/v1/owner/cellmap/project/jrc_velella_b8_1/stack/v3_acquire'
 
+def _get_text(req_url, retries=5):
+    for attempt in range(retries):
+        try:
+            r = requests.get(req_url, timeout=30)
+            r.raise_for_status()
+            return r.text
+        except Exception:
+            if attempt == retries - 1:
+                raise
+            time.sleep(1.5 * (2 ** attempt))
+
+def _get_nz(retries=5):
+    return int(float(_get_text(f"{url}/zValues", retries=retries)[1:-1].split(',')[-1]))
+
 def load_mask(basepath, params, z):
     return None
 
 def get_tilepath(Z):
-    r = requests.get(f"{url}/zRange/{Z},{Z}/layoutFile?format=SCHEFFER")
-    s = set([re.sub(r"\?.*","", s)[11:] for s in r.text.split('\n')[1:-1]])
+    txt = _get_text(f"{url}/zRange/{Z},{Z}/layoutFile?format=SCHEFFER")
+    s = set([re.sub(r"\?.*","", s)[11:] for s in txt.split('\n')[1:-1]])
     assert len(s)==1
     return s.pop()
 
@@ -24,8 +39,7 @@ def load_data(basepath, z, s):
     return r
 
 def save_flow(flow, min_z, max_z, basepath, params, write_metadata):
-    r = requests.get(f"{url}/zValues")
-    nz = int(float(r.text[1:-1].split(',')[-1]))
+    nz = _get_nz()
     return ts.open({
         'driver': 'zarr',
         'kvstore': {"driver":"file", "path":os.path.join(basepath, 'flow.'+params+'.zarr')},
@@ -51,8 +65,7 @@ def load_flow(basepath, params, z):
         }).result()[:,z:z+1,...].read().result()
 
 def create_mesh(shape, basepath, params, write_metadata, X):
-    r = requests.get(f"{url}/zValues")
-    nz = int(float(r.text[1:-1].split(',')[-1]))
+    nz = _get_nz()
     filename = 'mesh' + X + '.'
     return ts.open({
         'driver': 'zarr',
@@ -83,8 +96,7 @@ def load_mesh(basepath, params, z0, z1, X):
         }).result()[:,z0:z1+1,...].read().result()
 
 def create_invmap(shape, basepath, params, write_metadata, X):
-    r = requests.get(f"{url}/zValues")
-    nz = int(float(r.text[1:-1].split(',')[-1]))
+    nz = _get_nz()
     filename = 'invmap.' if not X else 'invmapX.'
     return ts.open({
         'driver': 'zarr',
@@ -121,8 +133,7 @@ def load_mesh_coarse(basepath, params, X):
     return np.load(os.path.join(basepath, "mesh"+X+"."+params+".npy"))
 
 def create_warp(shape, chunkxy, chunkz, basepath, params, write_metadata):
-    r = requests.get(f"{url}/zValues")
-    nz = int(float(r.text[1:-1].split(',')[-1]))
+    nz = _get_nz()
     return ts.open({
         'driver': 'zarr',
         'kvstore': {"driver":"file", "path":os.path.join(basepath, 'warped.'+params+'.zarr')},
