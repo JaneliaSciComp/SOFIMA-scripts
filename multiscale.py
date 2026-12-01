@@ -181,6 +181,20 @@ def create_pyramid_v2_safe(
         current_source = target_ts
 
     write_ome_zarr_v2_metadata(output_root, num_levels, scale_factors)
+    import provenance
+    provenance.record_zarr_provenance(
+        output_root,
+        stage="multiscale",
+        parameters={
+            "basepath": basepath,
+            "inpath": inpath,
+            "outpath": outpath,
+            "nlevels": num_levels,
+            "scale_factors": list(scale_factors),
+            "chunk_size": list(chunk_size),
+        },
+        upstream_paths=[input_path],
+    )
     print(f"Done. Safe Pyramid located at: {output_root}")
 
 create_pyramid_v2_safe(

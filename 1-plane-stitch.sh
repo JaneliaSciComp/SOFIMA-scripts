@@ -16,9 +16,18 @@ MAX_Z=$8
 outpath=$9
 chunk_size=${10}
 
+./provenance.py check-clean "data-aphid-1-plane" || exit 1
+
 bsub_flags=(-Pcellmap -n1 -gpu "num=1" -q gpu_l4 -W 1440)
+
+mkdir -p "$outpath/logs"
+if [[ -f "$outpath/stitched.s0.zarr/.zarray" ]]; then
+    write_meta_expr="0"
+else
+    write_meta_expr="\$(( \$LSB_JOBINDEX == $MIN_Z ))"
+fi
 
 logfile=$outpath/logs/stitched.%I.s$scale.log
 cmd="conda run -n multi-sem --no-capture-output \
-     python -u ./1-plane-stitch.py "data-aphid-1-plane" \$LSB_JOBINDEX $scale $patch_size $stride $k0 $k $margins $outpath \$(( \$LSB_JOBINDEX == $MIN_Z )) $chunk_size"
+     python -u ./1-plane-stitch.py \"data-aphid-1-plane\" \$LSB_JOBINDEX $scale $patch_size $stride $k0 $k $margins $outpath $write_meta_expr $chunk_size --z-range $MIN_Z,$MAX_Z --record-provenance \$(( \$LSB_JOBINDEX == $MIN_Z ))"
 echo "$cmd" | bsub ${bsub_flags[@]} -J "1-plane-stitch[$MIN_Z-$MAX_Z]" -oo $logfile

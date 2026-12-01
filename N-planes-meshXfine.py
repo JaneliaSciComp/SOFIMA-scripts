@@ -181,6 +181,32 @@ global_map = reconcile.process(subvolume.Subvolume(main, main_box), verbose=True
 
 print(datetime.now(), 'writing meshX')
 fid = data.create_mesh(global_map.shape, basepath, params, 1, "Xfine")
+import provenance
+provenance.record_zarr_provenance(
+    os.path.join(basepath, f"meshXfine.{params}.zarr"),
+    stage="N-planes-meshXfine",
+    parameters={
+        "data_loader": data_loader,
+        "z_range": [minz, maxz],
+        "nslices": nslices,
+        "patch_sizes": [int(v) for v in patch_size.split(',')],
+        "strides": [int(v) for v in stride.split(',')],
+        "scales": scales_int,
+        "stride_scale_min": stride_scale_min,
+        "xblk_stride": stride_scale_min * 2,
+        "k0": k0,
+        "k": k,
+        "xblk_k0": 0.001,
+        "xblk_k": 0.1,
+        "loader_metadata": provenance.extract_loader_metadata(data),
+    },
+    upstream_paths=[
+        os.path.join(basepath, "stitched.s0.zarr"),
+        os.path.join(basepath, f"flow.{params}.zarr"),
+        os.path.join(basepath, f"mesh.{params}.zarr"),
+        os.path.join(basepath, f"invmap.{params}.zarr"),
+    ],
+)
 for z in range(minz, maxz+1):
     data.write_mesh_plane(fid, global_map.data[:,z-minz:z-minz+1,:,:], z)
 

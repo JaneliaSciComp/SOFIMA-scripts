@@ -34,21 +34,29 @@ nslices=${18}  # integer multiple of chunkz
 
 if (( nslices % chunkz != 0 )) ; then
     echo nslices must be an integer multiple of chunkz
-    exit
+    exit 1
 fi
+
+./provenance.py check-clean "$data_loader" || exit 1
 
 source ./${data_loader}.sh
 
 jobid_regex='Job <\([0-9]*\)> '
 
 # mask
-params=minz${minz}.maxz${maxz}.scale${scale}.high_pass${high_pass}.uniform${uniform}.threshold${threshold}.close${close}
+mask_params=scale${scale}.high_pass${high_pass}.uniform${uniform}.threshold${threshold}.close${close}
+params=minz${minz}.maxz${maxz}.${mask_params}
 logfile=$basepath/mask.${params}.log
 bsub_stdout=`bsub ${bsub_flags_create_mask[@]} -oo $logfile \
-    julia -e "include(\"${data_loader}.jl\"); \
+    julia -e "include(\"${data_loader}.jl\"); include(\"provenance.jl\"); \
               curr = load_data(\"$basepath\", 0); \
-              params = string(\"scale\", \"$scale\", \".high_pass\", \"$high_pass\", \".uniform\", \"$uniform\", \".threshold\", \"$threshold\", \".close\", \"$close\"); \
-              create_mask(size(curr), $chunkxy, \"$basepath\", params)"`
+              params = \"$mask_params\"; \
+              create_mask(size(curr), $chunkxy, \"$basepath\", params); \
+              record_zarr_provenance(joinpath(\"$basepath\", \"mask.\" * params * \".zarr\"), \"N-planes-mask\", \
+                  Dict(\"data_loader\"=>\"$data_loader\", \"z_range\"=>[$minz, $maxz], \"scale\"=>$scale, \
+                       \"high_pass\"=>$high_pass, \"uniform\"=>$uniform, \"threshold\"=>$threshold, \"close\"=>$close, \
+                       \"chunkxy\"=>$chunkxy); \
+                  upstream_paths=[joinpath(\"$basepath\", \"stitched.s0.zarr\")])"`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 mask_dependency=done\($jobid\)
 
@@ -83,7 +91,7 @@ for z in $(seq $minz0 $nslices $((maxz - 1))); do
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_flow[@]} -oo $logfile -w ${flow_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-flow.py $data_loader $basepath $minz2 $maxz2 $scale $high_pass $uniform $threshold $close $patch_size $stride $scales $k0 $k $batch_size $metadata 0`
+        python -u ./N-planes-flow.py $data_loader $basepath $minz2 $maxz2 $scale $high_pass $uniform $threshold $close $patch_size $stride $scales $k0 $k $batch_size $metadata 0 --stack-z-range $minz,$maxz`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     mesh_dependency=${mesh_dependency}done\($jobid\)'&&'
 done
@@ -103,7 +111,7 @@ for z in $(seq $minz0 $nslices $((maxz - 1))); do
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_mesh[@]} -oo $logfile -w ${mesh_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-mesh.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $metadata`
+        python -u ./N-planes-mesh.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $metadata --stack-z-range $minz,$maxz`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     invmap_dependency=${invmap_dependency}done\($jobid\)'&&'
 done
@@ -122,7 +130,7 @@ for z in $(seq $minz0 $nslices $((maxz - 1))); do
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_invmap[@]} -oo $logfile -w ${invmap_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-invmap.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 0`
+        python -u ./N-planes-invmap.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 0 --stack-z-range $minz,$maxz`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     meshXcoarse_dependency=${meshXcoarse_dependency}done\($jobid\)'&&'
 done
@@ -161,19 +169,28 @@ for z in $(seq $minz0 $nslices $maxz); do
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_invmap[@]} -oo $logfile -w ${invmapX_dependency%&&} \
         conda run -n multi-sem --no-capture-output \
-        python -u ./N-planes-invmap.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 1`
+        python -u ./N-planes-invmap.py $data_loader $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $nslices $metadata 1 --stack-z-range $minz,$maxz`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     warp_dependency=${warp_dependency}done\($jobid\)'&&'
 done
 
 # warp
-params=minz${minz}.maxz${maxz}.patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
+align_params=patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k}
+params=minz${minz}.maxz${maxz}.${align_params}
 logfile=$basepath/warp.${params}.log
 bsub_stdout=`bsub ${bsub_flags_create_warp[@]} -oo $logfile -w "${warp_dependency%&&}" \
-    julia -e "include(\"${data_loader}.jl\"); \
+    julia -e "include(\"${data_loader}.jl\"); include(\"provenance.jl\"); \
               curr = load_data(\"$basepath\", 0); \
-              params = string(\"patch\", \"$patch_size\", \".stride\", \"$stride\", \".scales\", replace(\"$scales\", \",\"=>\"\"), \".k0\", \"$k0\", \".k\", \"$k\"); \
-              create_warp(size(curr), $chunkxy, $chunkz, \"$basepath\", params)"`
+              params = \"$align_params\"; \
+              create_warp(size(curr), $chunkxy, $chunkz, \"$basepath\", params); \
+              record_zarr_provenance(joinpath(\"$basepath\", \"warped.\" * params * \".zarr\"), \"N-planes-warp\", \
+                  Dict(\"data_loader\"=>\"$data_loader\", \"z_range\"=>[$minz, $maxz], \
+                       \"patch_sizes\"=>[$patch_size], \"strides\"=>[$stride], \"scales\"=>[$scales], \
+                       \"k0\"=>$k0, \"k\"=>$k, \"batch_size\"=>$batch_size, \
+                       \"chunkxy\"=>$chunkxy, \"chunkz\"=>$chunkz, \"nslices\"=>$nslices); \
+                  upstream_paths=[joinpath(\"$basepath\", \"stitched.s0.zarr\"), \
+                                  joinpath(\"$basepath\", \"mask.$mask_params.zarr\"), \
+                                  joinpath(\"$basepath\", \"invmapX.$align_params.zarr\")])"`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 warp2_dependency=done\($jobid\)
 

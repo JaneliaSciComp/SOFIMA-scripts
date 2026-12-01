@@ -73,7 +73,12 @@ parser.add_argument(
 parser.add_argument(
     "X",
     type=int,
-    help=""
+    help="0 for block-local invmap, 1 for cross-block reconciled invmapX"
+)
+parser.add_argument(
+    "--stack-z-range",
+    default=None,
+    help="optional full min_z,max_z stack range recorded in .zattrs provenance",
 )
 
 args = parser.parse_args()
@@ -124,6 +129,32 @@ stride_scale_min = stride_int_min * (2**s_min)
 
 print(datetime.now(), 'creating inverted map')
 fid = data.create_invmap(mesh.shape, basepath, params, write_metadata, X)
+if write_metadata:
+    import provenance
+    z_range = [int(v) for v in args.stack_z_range.split(',')] if args.stack_z_range else [min_z, max_z]
+    inv_name = f"invmapX.{params}.zarr" if X else f"invmap.{params}.zarr"
+    mesh_name = f"meshXfine.{params}.zarr" if X else f"mesh.{params}.zarr"
+    provenance.record_zarr_provenance(
+        os.path.join(basepath, inv_name),
+        stage="N-planes-invmapX" if X else "N-planes-invmap",
+        parameters={
+            "data_loader": data_loader,
+            "z_range": z_range,
+            "patch_sizes": [int(v) for v in patch_size.split(',')],
+            "strides": [int(v) for v in stride.split(',')],
+            "scales": scales_int,
+            "stride_scale_min": stride_scale_min,
+            "k0": k0,
+            "k": k,
+            "parallelism": parallelism,
+            "X": X,
+            "loader_metadata": provenance.extract_loader_metadata(data),
+        },
+        upstream_paths=[
+            os.path.join(basepath, "stitched.s0.zarr"),
+            os.path.join(basepath, mesh_name),
+        ],
+    )
 
 print(datetime.now(), 'inverting map')
 invmap = map_utils.invert_map(mesh, boxMx, boxMx, stride_scale_min,

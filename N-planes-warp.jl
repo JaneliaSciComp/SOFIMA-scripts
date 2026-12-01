@@ -34,6 +34,9 @@ s = ArgParseSettings()
     "chunkz"
         arg_type=Int
         help="of the zarr output"
+    "--record-provenance"
+        help="append a warp provenance entry to warped.<params>.zarr/.zattrs (for standalone re-warps)"
+        action=:store_true
 end
 
 const args = parse_args(ARGS, s)
@@ -74,4 +77,30 @@ cz = collect(cld(min_z1,chunkz)*chunkz : chunkz : max_z1)
 (length(cz)==0 || cz[end]!=max_z1) && push!(cz, max_z1)
 for iz in 1:length(cz)-1
     warp_slab(warped, ccurr, cz[iz]:cz[iz+1])
+end
+
+if args["record-provenance"]
+    include(joinpath(@__DIR__, "provenance.jl"))
+    invmapx_path = joinpath(args["basepath"], string("invmapX.", params, ".zarr"))
+    invmap_up = isdir(invmapx_path) ? invmapx_path : joinpath(args["basepath"], string("invmap.", params, ".zarr"))
+    record_zarr_provenance(
+        joinpath(args["basepath"], string("warped.", params, ".zarr")),
+        "N-planes-warp",
+        Dict{String,Any}(
+            "data_loader" => args["data_loader"],
+            "z_range" => [min_z, max_z],
+            "patch_sizes" => parse.(Int, split(args["patch_size"], ',')),
+            "strides" => parse.(Int, split(args["stride"], ',')),
+            "scales" => scales_int,
+            "stride_scale_min" => stride_scale_min,
+            "k0" => args["k0"],
+            "k" => args["k"],
+            "chunkxy" => args["chunkxy"],
+            "chunkz" => chunkz,
+        );
+        upstream_paths=[
+            joinpath(args["basepath"], "stitched.s0.zarr"),
+            invmap_up,
+        ],
+    )
 end
