@@ -53,7 +53,7 @@ bsub_stdout=`bsub ${bsub_flags_multiscale[@]} -oo $logfile -w ${dependency} \
     conda run -n multi-sem --no-capture-output \
     python -u ./multiscale.py $basepath warped.$params.zarr multiscale.$params.zarr 4 $chunk 1`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
-mv_dependency=\($jobid\)
+mv_dependency=done\($jobid\)
 logfile=$basepath/cp.${params}.log
 bsub_stdout=`bsub ${bsub_flags_mv[@]} -oo $logfile -w $mv_dependency \
     mv $basepath/warped.$params.zarr $basepath/multiscale.$params.zarr/s0`
