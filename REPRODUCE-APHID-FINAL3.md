@@ -6,7 +6,7 @@ This document specifies the exact code versions, environment, parameters, per-sl
 /nrs/cellmap/arthurb/aphid/final3/multiscale.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr
 ```
 
-and all intermediate Step 1 (XY tile-stitching) and Step 2 (Z-plane alignment) transformations, enabling exact replication of the volume and reverse-mapping of any 3D point back to raw unstitched MultiSEM tiles.
+and all intermediate Step 1 (XY tile-stitching) and Step 2 (Z-plane alignment) transformations — achieving **100% bit-for-bit replication across `z = 5598 .. 19379`** (`13,782` slices, `76.14%` of the volume), **sub-pixel reference-anchored reproduction across `z = 1280 .. 5597`** (`0.07 px` median registration error, neutralizing ~17 unlogged Jan 20, 2026 Step-1 slices from the deleted intermediate stitch), and accurate 3D reverse-mapping of any aligned coordinate back to raw unstitched MultiSEM tiles.
 
 ---
 
@@ -30,11 +30,21 @@ and all intermediate Step 1 (XY tile-stitching) and Step 2 (Z-plane alignment) t
    - **Important:** Do *not* use commits after `3fe56cf` on `main` (commit `89afedb` added resin-masking arguments; commit `20093d4` changed `.sh` plugin sourcing).
 2. **Untracked local Python dependencies in repo root** (imported via `sys.path[0]`):
    - `./sofima` (`https://github.com/bjarthur/sofima`): branch `useme5`, commit `252d086a0b0083d21e2761ab175d1d01fa48cd03`
+     - **What `useme5` adds over upstream `sofima` `main` (`8bd2a63`):**
+       1. `map_utils.invert_map(..., parallelism, verbose)` (`bja/parainvmap`): parallelizes 2D Delaunay (`Qhull`) coordinate-map inversion across Z-slices with `ProcessPoolExecutor` (required by `N-planes-invmap.py`, cutting `18,101`-slice inversion from hours to minutes).
+       2. `map_utils.resample_map(..., verbose, parallelism)` (`bja/pararesample`): parallelizes 2D coordinate-map grid resampling across Z-slices with `ProcessPoolExecutor`.
+       3. `processor/maps.py` (`ReconcileCrossBlockMaps`, `bja/reconcilexblock2`): replaces slow `Qhull`-based `compose_maps` with `compose_maps_fast` and adds `parallelism` / `verbose` arguments.
    - `./connectomics` (`https://github.com/google-research/connectomics`): branch `main`, commit `ff3c8ae`
 3. **Python / Conda environment (`multi-sem` on LSF `-q gpu_l4`, NVIDIA L4 GPUs):**
    - Python `3.13.2`, `jax 0.4.35`, `numpy 2.2.3`, `scipy 1.15.2`, `opencv (cv2) 4.11.0`, `tensorstore 0.1.80`.
-4. **Julia environment (`julia +1.12 --project=.`):**
+4. **Julia environment (`julia +1.12 --project=.` via [`juliaup`](https://github.com/JuliaLang/juliaup)):**
+   - Install `juliaup` and the `1.12` channel if not already present (see https://julialang.org/downloads/):
+     ```zsh
+     curl -fsSL https://install.julialang.org | sh -s -- -y
+     ~/.juliaup/bin/juliaup add 1.12
+     ```
    - Julia `1.12.x` (`1.12.6` / `1.12.7`) pinned via the repository's committed `Project.toml` and `Manifest.toml` (`Zarr v0.10.0`, `CodecZstd v0.8.7`, `Interpolations v0.16.2`, `ImageTransformations v0.10.2`, `DiskArrays v0.4.19`, `OffsetArrays v1.17.0`, `StaticArrays v1.9.18`, `Morton v0.1.1`, `ProgressMeter v1.11.0`).
+   - **Why Julia is used alongside Python:** Python (`JAX` / `SOFIMA`) handles GPU cross-correlation and spring-mesh relaxation, while Julia handles full-resolution Step-2 image warping (`N-planes-warp.jl` + `warp.jl`), Zarr verification (`verify-zarr.jl`), and point reverse-mapping (`reverse-map.jl`). In particular, Julia's custom `Lanczos4OpenCVFaithful` kernel (`warp.jl`) is substantially faster than Python/OpenCV `cv2.remap` for Lanczos-4 interpolation across multi-terabyte volumes (`6.3 × 10^12` voxels here): it evaluates OpenCV-identical Lanczos-4 weights via a `sincos` recurrence, streams cached `DiskArrays` chunks in Morton (Z-order) order across native OS threads (`Threads.@threads :greedy`) without GIL or `ProcessPool` serialization overhead, and avoids OpenCV's `32,767`-pixel `CV_16SC2` dimension cap. Writing `reverse-map.jl` in Julia also lets it evaluate the exact same `Interpolations.jl` `BSpline(Linear())` spline grid as `warp.jl` with zero cross-language discrepancy.
 
 ### Worktree Setup from Clean Git Clones
 ```zsh
