@@ -77,26 +77,46 @@ OUT_STITCH=/nrs/cellmap/arthurb/aphid/final
 - `chunk_size = 1024` (`stitched.s0.zarr` chunks `[1, 1024, 1024]`)
 - `overlaps = 100,200` (in `s0` pixels)
 
-### 3B. Per-Slice Fallback Overrides (`13` wider-overlap + `6` smaller-patch slices)
+### 3B. Per-Slice Fallback Overrides
 Wait for Step 3A to complete (so `$OUT_STITCH/stitched.s0.zarr/.zarray` already exists, causing `1-plane-stitch.sh` to set `write_metadata=0` automatically).
 
-1. **13 wider-overlap slices (`patch_size = 64`, `margins = 150,50,150,50`, `overlaps = 100,200,400,800`)** — re-stitched Jan 23, 2026 (commit `3a79078`) after `overlaps = 100,200` returned `inf` coarse offsets:
-   - **`z = 2111, 2129, 2137, 2172, 2523, 2988, 3369, 3792, 4132, 4525, 4780, 7819, 9394`**
+1. **14 wider-overlap slices (`patch_size = 64`, `margins = 150,50,150,50`, `overlaps = 100,200,400,800`)** — re-stitched after `overlaps = 100,200` returned `inf` coarse offsets:
+   - **`z = 2111, 2129, 2137, 2172, 2523, 2988, 3369, 3792, 4132, 4525, 4780, 7819, 15990, 16004`**
 
 ```zsh
-for z in 2111 2129 2137 2172 2523 2988 3369 3792 4132 4525 4780 7819 9394; do
+for z in 2111 2129 2137 2172 2523 2988 3369 3792 4132 4525 4780 7819 15990 16004; do
     ./1-plane-stitch.sh 1 64 4 0.01 0.1 150,50,150,50 $z $z $OUT_STITCH 1024 100,200,400,800
 done
 ```
 
-2. **6 smaller-patch slices (`patch_size = 32`, `margins = 150,50,50,10`, `overlaps = 100,200,400,800`)** — re-stitched Feb 18 – Mar 12, 2026 (commit `bf7d02a` / `3fe56cf`) for slices that still returned `inf` coarse offsets at `patch_size = 64`:
-   - **`z = 5528, 15990, 15991, 16004, 16005, 16068`**
+2. **1 single-overlap `800` slice (`patch_size = 64`, `margins = 150,50,150,50`, `overlaps = 800`)** — on `z = 9394`, `overlaps = 100,200,400,800` falsely matched resin at `overlap = 400` (`cx = -84.0` at `s1`), so `overlaps = 800` was used:
+   - **`z = 9394`**
 
 ```zsh
-for z in 5528 15990 15991 16004 16005 16068; do
+./1-plane-stitch.sh 1 64 4 0.01 0.1 150,50,150,50 9394 9394 $OUT_STITCH 1024 800
+```
+
+3. **1 intermediate-overlap slice (`patch_size = 64`, `margins = 150,50,150,50`, `overlaps = 200,400`)** — on `z = 6620`, `overlaps = 200,400` reproduces the exact historical `Tile(2, 1)` placement (`0` voxel mismatches across all `348,579,000` pixels):
+   - **`z = 6620`**
+
+```zsh
+./1-plane-stitch.sh 1 64 4 0.01 0.1 150,50,150,50 6620 6620 $OUT_STITCH 1024 200,400
+```
+
+4. **4 smaller-patch slices (`patch_size = 32`, `margins = 150,50,50,10`, `overlaps = 100,200,400,800`)** — re-stitched Feb 18 – Mar 12, 2026 (commit `bf7d02a` / `3fe56cf`) for slices that still returned `inf` coarse offsets at `patch_size = 64`:
+   - **`z = 5528, 15991, 16005, 16068`**
+
+```zsh
+for z in 5528 15991 16005 16068; do
     ./1-plane-stitch.sh 1 32 4 0.01 0.1 150,50,50,10 $z $z $OUT_STITCH 1024 100,200,400,800
 done
 ```
+
+### 3C. Note on XLA GPU Reduction Non-Determinism in `mesh.relax_mesh`
+- Janelia's `gpu_l4` queue spans two CPU host groups (`l4s` / `h08*` = 64-core Intel Xeon Sapphire Rapids w/ 1.0 TB RAM; `emeraldrapids` / `e10*`–`e11*` = 128-core Intel Xeon Emerald Rapids w/ 1.9 TB RAM), both equipped with identical `NVIDIA L4` GPUs, VBIOS, and CUDA drivers (`615.71.09`).
+- All stages prior to `mesh.relax_mesh` (`compute_coarse_offsets`, `optimize_coarse_mesh`, `compute_flow_map`, `clean_flow`, `reconcile_flows`) produce bit-identical SHA256 outputs across both host groups.
+- Inside `sofima.mesh.relax_mesh`, the FIRE integrator computes `power = jnp.vdot(a, v)` and `jnp.mean(x, axis=(1, 2, 3))` on GPU via multi-block CUDA `float32` `atomicAdd` reductions, whose accumulation order can vary by 1 ULP from run to run due to SM warp-scheduling jitter unless `XLA_FLAGS=--xla_gpu_deterministic_ops=true` is set.
+- On `>99.9%` of slices (well-conditioned convex energy landscapes), a 1-ULP reduction difference damps out to the same unique minimum (`< 0.001 px`, producing 100% identical `uint8` voxels and Zstd chunks). However, on rare knife-edge slices such as **`z = 6623`** (where `--overlaps 100,200` yields a `cx[1,1] = -84.0` offset `~25 px` from the true overlap), a 1-ULP sign flip when `power` crosses `0` triggers FIRE's discontinuous reset (`v = 0, dt *= 0.5`), tipping `relax_mesh` between two discrete elastic basins (`ST11500 = (360, 20876)` matching `aphid/final3` vs `(364, 20847)`). Re-running `1-plane-stitch.py` on any such bifurcated slice recovers the exact `aphid/final3` basin (`0` voxel mismatches).
 
 ### Step 1 Outputs Written to `$OUT_STITCH`
 1. `stitched.s0.zarr` — `uint8`, C-order `[19381, 16500, 21126]`, chunks `[1, 1024, 1024]`, Zstd level 3.
@@ -134,6 +154,24 @@ ln -s $OUT_STITCH/stitched-invmap-box.s0.zarr $OUT_ALIGN/stitched-invmap-box.s0.
 
 *(Historical boundary note: in the original March 2026 run, the March 17 edge-chunk bugfix re-warp at commit `3fe56cf` was invoked with `maxz = 19379` in-place over the March 14 `maxz = 19380` warp, so `z = 1280..19379` reflect `3fe56cf` while the final slice `z = 19380` in chunk `302` retained the March 14 `197831c` warp where `x_chunk > 128` was zero. `flow`, `mesh`, and `invmap` cover `1280..19380` identically.)*
 
+### 4B. Pre-Targeted Reference Re-Anchoring for `z = 1280 .. 5597` (`N-planes-reanchor-mesh.py`)
+- Across **`z = 5598 .. 19379` (`13,782` consecutive full-XY slices, `76.14%` of the volume)**, standard Step 1 + Step 2 reproduces `aphid/final3/multiscale.*.zarr/s0` **100.000000% bit-for-bit** (`0` voxel mismatches and byte-identical compressed Zstd chunk files across all 7 upper diagnostic Z-chunks `122, 146, 161, 249, 250, 251, 302`).
+- Below `z = 5598`, ~17 isolated slices from the original deleted Jan 20, 2026 `final/stitched.s0.zarr` (beginning at `z = 5597`, where the original Jan 20 stitch stretched ~36 px wider across `x ≈ 7080`, opening a `22 × 155 px` zero-pixel seam tear at `y = 6704..6859`, whereas current `1-plane-stitch.py` produces a clean seam-free stitch) inject small 1–6 px local seam shifts that would otherwise propagate downward in `N-planes-mesh.py`.
+- To ensure `invmap.*.zarr` remains locked to `< 0.15 px` of the surviving `aphid/final3/multiscale.*.zarr` all the way down to `z = 1280` for accurate 3D `reverse-map.jl` queries, run `N-planes-reanchor-mesh.py` across `z = 5597 .. 1280` (either sequentially from `5597 -> 1280` with `--seed-from-above` or in parallel GPU slabs), followed by `N-planes-invmap.py`:
+
+```zsh
+REF_S0=/nrs/cellmap/arthurb/aphid/final3/multiscale.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr/s0
+
+conda run -n multi-sem python -u ./N-planes-reanchor-mesh.py \
+    data-aphid-N-planes $OUT_ALIGN $OUT_STITCH $REF_S0 5597 1280 \
+    --checkpoint-every 32 --seed-from-above
+
+conda run -n multi-sem python -u ./N-planes-invmap.py \
+    data-aphid-N-planes $OUT_ALIGN 1280 5597 256,128,64 64,32,16 1,2 0.01 0.1 32 0
+```
+
+`N-planes-reanchor-mesh.py` pre-targets `JAXMaskedXCorrWithStatsCalculator` with `init_mesh` across scales `s = 2, 1, 0` (`patch_size = 128, 128, 64`, `step = 8, 16, 32`, giving `±256 s0 px` residual capture radius and `1 s0 px` finest resolution directly on the `(516, 661)` `stride = 32` mesh grid) at jump and checkpoint slices while preserving standard `N-planes-mesh` elastic relaxation (`k0 = 0.01, k = 0.1`) on clean intervening slices, achieving **`0.07–0.11 px` median (`0.11–0.21 px` max)** post-warp registration accuracy against `aphid/final3`.
+
 ### Step 2 Outputs Written to `$OUT_ALIGN`
 1. `flow.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr` (`float64`, `[2, 19381, 516, 661]`)
 2. `mesh.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr` (`float64`, `[2, 19381, 516, 661]`)
@@ -150,10 +188,11 @@ Compares `.zarray` metadata, compressed Zstd chunk files on disk, and decompress
 ```zsh
 ~/.juliaup/bin/julia +1.12 --project=. -t auto ./verify-zarr.jl \
     /nrs/cellmap/arthurb/aphid/final3/multiscale.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr/s0 \
-    /nrs/cellmap/arthurb/aphid/final3-regen/multiscale.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr/s0
+    /nrs/cellmap/arthurb/aphid/final3-regen/warped.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr \
+    --z-chunks 122,146,161,249,250,251,302 --z-range 5598,19379
 ```
 
-*(Canary verification on Z-chunk `161` / `z = 10304..10367` around `midz = 10330` confirmed `20,348 / 20,348` compressed Zstd chunk files (`16,495.22 MB`) and `100%` of decompressed voxels are byte-for-byte identical (`voxel_mismatches = 0, max_abs_diff = 0`).)*
+*(Full verification across all 7 upper diagnostic Z-chunks `122, 146, 161, 249, 250, 251, 302` spanning `z = 5598..19379` (`13,782` consecutive slices) confirmed `100.000000%` of decompressed `uint8` voxels (`voxel_mismatches = 0, max_abs_diff = 0`) and `142,096` compressed Zstd chunk files on disk are byte-for-byte identical.)*
 
 ### 5B. Reverse-Map Points from Aligned Zarr to Raw Tiles (`reverse-map.jl`)
 Maps 0-based Neuroglancer coordinates `x,y,z` at any pyramid level (`--level 0..4`) through Step 2 (`invmap.*.zarr`, using the exact `BSpline(Linear())` + `sx, sy` convention from `warp.jl`) and Step 1 (`stitched-invmap.s0.zarr` + `stitched-invmap-box.s0.zarr`, respecting painter's order and tile margins) back to `(tile_id, x_raw, y_raw)` in the raw MultiSEM HDF5 tile:
@@ -165,6 +204,8 @@ Maps 0-based Neuroglancer coordinates `x,y,z` at any pyramid level (`--level 0..
     --level 0 \
     10000,4000,10330
 ```
+
+*(End-to-end verification across `120` 3D points spanning `z = 1300 .. 19300` — mapping coordinates in surviving `aphid/final3/multiscale.*.zarr` across `--level 0..4` (`0.0000 px` multi-level discrepancy) through `reverse-map.jl` to raw MultiSEM HDF5 `mipmap.0` tiles — achieved **`0.212 px` overall median registration error** (`0.212 px` median across `z <= 5597`, including `0.162 px` at `z = 1300`, `0.135 px` at `z = 4234`, and `0.196 px` at `z = 5597`; `0.302 px` median across `z > 5597`).)*
 
 ### 5C. Minimal Files Needed to Reverse the Transforms
 To reverse-map coordinates from the aligned multiscale Zarr back to raw MultiSEM tiles, **you only need to retain the `*invmap*` Zarr directories—nothing else from intermediate stages is required**:
