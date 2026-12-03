@@ -128,6 +128,29 @@ done
 - Inside `sofima.mesh.relax_mesh`, the FIRE integrator computes `power = jnp.vdot(a, v)` and `jnp.mean(x, axis=(1, 2, 3))` on GPU via multi-block CUDA `float32` `atomicAdd` reductions, whose accumulation order can vary by 1 ULP from run to run due to SM warp-scheduling jitter unless `XLA_FLAGS=--xla_gpu_deterministic_ops=true` is set.
 - On `>99.9%` of slices (well-conditioned convex energy landscapes), a 1-ULP reduction difference damps out to the same unique minimum (`< 0.001 px`, producing 100% identical `uint8` voxels and Zstd chunks). However, on rare knife-edge slices such as **`z = 6623`** (where `--overlaps 100,200` yields a `cx[1,1] = -84.0` offset `~25 px` from the true overlap), a 1-ULP sign flip when `power` crosses `0` triggers FIRE's discontinuous reset (`v = 0, dt *= 0.5`), tipping `relax_mesh` between two discrete elastic basins (`ST11500 = (360, 20876)` matching `aphid/final3` vs `(364, 20847)`). Re-running `1-plane-stitch.py` on any such bifurcated slice recovers the exact `aphid/final3` basin (`0` voxel mismatches).
 
+### 3D. 17 Slices in `z <= 5597` Whose Original Step-1 Stitch Could Not Be Exactly Reproduced
+Across `z = 5598 .. 19380`, every slice's Step-1 stitch was reproduced bit-for-bit (`0` voxel mismatches). Below `z = 5598`, a full 5,346-slice straddling-seam scan against `aphid/final3` identified **17 slices** where the deleted Jan 20, 2026 `final/stitched.s0.zarr` differed at tile seams from `1-plane-stitch.py` (despite testing `h08*` vs `e10*` GPU host groups, 23 parameter/margin/overlap sweeps, 96 flow-cleaning/masking combinations, and 20,000-step FIRE `power`-sign flip traces; on `z = 5597`, for example, historical Starfish chunk sizes show the deleted Jan 20 stitch stretched ~36 px wider across `x ≈ 7080`, opening a `22 × 155 px` zero-pixel seam tear at `y = 6704..6859`, whereas current `1-plane-stitch.py` produces a clean seam-free stitch):
+
+1. **`z = 5597`** (max Step-1 straddling-seam difference vs `aphid/final3`: `1.58 px`, plus `22 × 155 px` seam tear in original Jan 20 stitch)
+2. **`z = 5288`** (`2.01 px`)
+3. **`z = 5287`** (`1.28 px`)
+4. **`z = 5137`** (`4.26 px`)
+5. **`z = 4780`** (`1.00 px`)
+6. **`z = 4770`** (`1.72 px`)
+7. **`z = 4523`** (`0.80 px`)
+8. **`z = 4234`** (`6.19 px`)
+9. **`z = 3900`** (`2.83 px`)
+10. **`z = 3792`** (`0.78 px`)
+11. **`z = 2523`** (`0.86 px`)
+12. **`z = 2172`** (`0.95 px`)
+13. **`z = 2165`** (`3.76 px`)
+14. **`z = 2164`** (`9.35 px`)
+15. **`z = 2129`** (`2.14 px`)
+16. **`z = 2111`** (`7.47 px`)
+17. **`z = 2109`** (`7.00 px`)
+
+Because Step 2 (`N-planes-mesh.py`) relaxes sequentially downward from `midz = 10330`, any uncompensated Step-1 seam difference at `z = 5597` (and the 16 lower slices above) would otherwise propagate into clean slices below it. Section **4B** (`N-planes-reanchor-mesh.py`) eliminates that downward drift by re-anchoring Step-2 `mesh` planes directly to `aphid/final3` across `z = 1280 .. 5597`.
+
 ### Step 1 Outputs Written to `$OUT_STITCH`
 1. `stitched.s0.zarr` — `uint8`, C-order `[19381, 16500, 21126]`, chunks `[1, 1024, 1024]`, Zstd level 3.
 2. `stitched-mesh.s0.zarr` — `float32`, C-order `[19381, 6, 2, 1031, 880]`, forward `s0` coordinate maps (`stride_s0 = 8` px) for the 6 tiles.
