@@ -28,22 +28,34 @@ and all intermediate Step 1 (XY tile-stitching) and Step 2 (Z-plane alignment) t
 1. **`SOFIMA-scripts` repository** (`https://github.com/JaneliaSciComp/SOFIMA-scripts`, checked out here as `multisem`):
    - Branch: `repro-aphid-final3` (branched from commit `3fe56cf02a7736c541e4f10f5b8d620c51aec002`, `"fix missing warped tiles"`, adding Step 1 mesh/invmap persistence and Julia verification/reverse-mapping without modifying image rendering or Step 2 alignment/warping).
    - **Important:** Do *not* use commits after `3fe56cf` on `main` (commit `89afedb` added resin-masking arguments; commit `20093d4` changed `.sh` plugin sourcing).
-2. **Untracked local Python dependencies in repo root** (imported via `sys.path[0]`):
-   - `./sofima` (`https://github.com/bjarthur/sofima`): branch `useme5`, commit `252d086a0b0083d21e2761ab175d1d01fa48cd03`
+2. **Untracked local Python dependencies in repo root:**
+   - `./sofima` (`https://github.com/bjarthur/sofima`): branch `useme5`, commit `252d086a0b0083d21e2761ab175d1d01fa48cd03`. The clone's top level *is* the `sofima` package, so every script run from the repo root imports it via `sys.path[0]`, ahead of the upstream `sofima` that the conda environment installs only for its dependencies.
      - **What `useme5` adds over upstream `sofima` `main` (`8bd2a63`):**
        1. `map_utils.invert_map(..., parallelism, verbose)` (`bja/parainvmap`): parallelizes 2D Delaunay (`Qhull`) coordinate-map inversion across Z-slices with `ProcessPoolExecutor` (required by `N-planes-invmap.py`, cutting `18,101`-slice inversion from hours to minutes).
        2. `map_utils.resample_map(..., verbose, parallelism)` (`bja/pararesample`): parallelizes 2D coordinate-map grid resampling across Z-slices with `ProcessPoolExecutor`.
        3. `processor/maps.py` (`ReconcileCrossBlockMaps`, `bja/reconcilexblock2`): replaces slow `Qhull`-based `compose_maps` with `compose_maps_fast` and adds `parallelism` / `verbose` arguments.
-   - `./connectomics` (`https://github.com/google-research/connectomics`): branch `main`, commit `ff3c8ae`
+   - `./connectomics` (`https://github.com/google-research/connectomics`): branch `main`, commit `ff3c8ae`. In this clone the package sits one level down (`./connectomics/connectomics/`), so it is **not** what `1-plane-stitch.py`, `N-planes-flow.py`, `N-planes-mesh.py`, `N-planes-invmap.py`, or `./sofima` import: their `from connectomics.common import ...` resolves to the `connectomics==20250606` wheel pinned in the conda environment below. Only `N-planes-reanchor-mesh.py` adds `./connectomics` to `sys.path` and uses the clone. Every `connectomics` module on the pipeline's code path (`common/bounding_box.py`, `common/box_generator.py`, `common/geom_utils.py`, `common/array.py`) is byte-identical between the wheel and commit `ff3c8ae`.
 3. **Python / Conda environment (`multi-sem` on LSF `-q gpu_l4`, NVIDIA L4 GPUs):**
-   - Python `3.13.2`, `jax 0.4.35`, `numpy 2.2.3`, `scipy 1.15.2`, `opencv (cv2) 4.11.0`, `tensorstore 0.1.80`.
+   - Python `3.13.2`, `jax 0.4.35` / `jaxlib 0.4.35` (conda-forge CUDA build `cuda126py313h84abe23_200`, `cuda-version 12.8`, `cudnn 9.7.1.26`), `numpy 2.2.3`, `scipy 1.15.2`, `h5py 3.14.0`, `scikit-image 0.25.2`, `opencv-python (cv2) 4.11.0.86`, `tensorstore 0.1.80`, `connectomics 20250606`.
+   - Create it from the committed `environment-aphid-final3.yaml`, a full `conda env export` (linux-64, with build strings, conda-forge only) of the environment that produced the regeneration:
+     ```zsh
+     CONDA_OVERRIDE_CUDA=12.8 conda env create -f environment-aphid-final3.yaml    # creates the env named `multi-sem` (~6.5 GB)
+     ```
+     `CONDA_OVERRIDE_CUDA=12.8` is needed when the command is run on a host without an NVIDIA GPU (e.g. a login node): the CUDA build of `jaxlib` depends on conda's `__cuda` virtual package, and without the override the solve stops with `jaxlib ==0.4.35 cuda126... requires __cuda, which is missing on the system`. On a GPU host the override is harmless.
+   - Do **not** use the repository's generic `environment.yaml` for this reproduction: it leaves `jax`, `scipy`, `opencv`, and `tensorstore` unpinned and pins `numpy==2.2.6`.
+   - Sanity check (versions must match the list above):
+     ```zsh
+     conda run -n multi-sem python -c "import sys, jax, jaxlib, numpy, scipy, cv2, h5py, skimage, importlib.metadata as m; print(sys.version.split()[0], jax.__version__, jaxlib.__version__, numpy.__version__, scipy.__version__, cv2.__version__, h5py.__version__, skimage.__version__, m.version('tensorstore'), m.version('connectomics'))"
+     # 3.13.2 0.4.35 0.4.35 2.2.3 1.15.2 4.11.0 3.14.0 0.25.2 0.1.80 20250606
+     ```
 4. **Julia environment (`julia +1.12 --project=.` via [`juliaup`](https://github.com/JuliaLang/juliaup)):**
    - Install `juliaup` and the `1.12` channel if not already present (see https://julialang.org/downloads/):
      ```zsh
      curl -fsSL https://install.julialang.org | sh -s -- -y
      ~/.juliaup/bin/juliaup add 1.12
      ```
-   - Julia `1.12.x` (`1.12.6` / `1.12.7`) pinned via the repository's committed `Project.toml` and `Manifest.toml` (`Zarr v0.10.0`, `CodecZstd v0.8.7`, `Interpolations v0.16.2`, `ImageTransformations v0.10.2`, `DiskArrays v0.4.19`, `OffsetArrays v1.17.0`, `StaticArrays v1.9.18`, `Morton v0.1.1`, `ProgressMeter v1.11.0`).
+   - Julia `1.12.x` (`1.12.6` / `1.12.7`) pinned via the repository's committed `Project.toml` and `Manifest.toml` (`Zarr v0.10.1`, `CodecZstd v0.8.7`, `Interpolations v0.16.2`, `ImageTransformations v0.10.2`, `DiskArrays v0.4.21`, `OffsetArrays v1.17.0`, `StaticArrays v1.9.18`, `Morton v0.1.1`, `ProgressMeter v1.11.0`).
+   - *Zarr version note:* the Nov–Dec 2026 regeneration itself ran with a fork build of `Zarr v0.10.0` (`https://github.com/bjarthur/Zarr.jl`, branch `bja/meta`) and `DiskArrays v0.4.19`. That branch no longer exists on GitHub, so a `Manifest.toml` pinning it cannot be instantiated on a clean machine (`Did not find tree_hash 16da23ca...`). The fork's only change (`zcreate` no longer allocates a full-size dummy array, which for this `21126 × 16500 × 19381` volume would be 6.7 TB) is part of registered `Zarr v0.10.1`, which in turn requires `DiskArrays >= 0.4.21` and `OrderedCollections >= 1.8.2`; the `Manifest.toml` now pins those and leaves every other package unchanged. Checked against the reference with the updated `Manifest.toml`: `create_warp` writes an identical `.zarray`, re-compressed reference chunks are byte-identical (`7 / 7`), and re-warping `88` chunks on `11` slices across `z = 5598 .. 19379` through `DiskArrays.cache` gives `0` voxel mismatches.
    - **Why Julia is used alongside Python:** Python (`JAX` / `SOFIMA`) handles GPU cross-correlation and spring-mesh relaxation, while Julia handles full-resolution Step-2 image warping (`N-planes-warp.jl` + `warp.jl`), Zarr verification (`verify-zarr.jl`), and point reverse-mapping (`reverse-map.jl`). In particular, Julia's custom `Lanczos4OpenCVFaithful` kernel (`warp.jl`) is substantially faster than Python/OpenCV `cv2.remap` for Lanczos-4 interpolation across multi-terabyte volumes (`6.3 × 10^12` voxels here): it evaluates OpenCV-identical Lanczos-4 weights via a `sincos` recurrence, streams cached `DiskArrays` chunks in Morton (Z-order) order across native OS threads (`Threads.@threads :greedy`) without GIL or `ProcessPool` serialization overhead, and avoids OpenCV's `32,767`-pixel `CV_16SC2` dimension cap. Writing `reverse-map.jl` in Julia also lets it evaluate the exact same `Interpolations.jl` `BSpline(Linear())` spline grid as `warp.jl` with zero cross-language discrepancy.
 
 ### Worktree Setup from Clean Git Clones
@@ -58,6 +70,9 @@ git -C ./sofima checkout 252d086a0b0083d21e2761ab175d1d01fa48cd03
 git clone https://github.com/google-research/connectomics.git ./connectomics
 git -C ./connectomics checkout ff3c8ae
 
+# Create the pinned `multi-sem` conda environment (see item 3 above for CONDA_OVERRIDE_CUDA):
+CONDA_OVERRIDE_CUDA=12.8 conda env create -f environment-aphid-final3.yaml
+
 # Instantiate Project.toml and Manifest.toml for Julia 1.12:
 ~/.juliaup/bin/julia +1.12 --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
@@ -68,12 +83,26 @@ git -C ./connectomics checkout ff3c8ae
 
 All LSF submissions must be run from an LSF submit host (e.g., `ssh login1`).
 
+### Paths Used in Sections 3–5
+Set these once in the shell you run the commands below from. **`OUT_STITCH` and `OUT_ALIGN` must be new, empty directories**, separate from the reference:
+
+```zsh
+PARAMS=patch256,128,64.stride64,32,16.scales12.k00.01.k0.1
+
+# Surviving original alignment -- READ-ONLY. $REF/multiscale.$PARAMS.zarr is the volume being reproduced:
+REF=/nrs/cellmap/arthurb/aphid/final3
+
+# Fresh output directories for this reproduction (any new paths will do; each needs several TB free):
+OUT_STITCH=/nrs/cellmap/arthurb/aphid/final-regen     # Step 1 outputs
+OUT_ALIGN=/nrs/cellmap/arthurb/aphid/final3-regen     # Step 2 outputs
+```
+
+Do **not** set `OUT_STITCH=/nrs/cellmap/arthurb/aphid/final` or `OUT_ALIGN=/nrs/cellmap/arthurb/aphid/final3`. Those directories already hold the validated products of this procedure: the Nov–Dec 2026 regeneration was run into `final-regen` / `final3-regen` exactly as below, after which `final-regen` was renamed to `final`, and `flow`, `mesh`, and `invmap` were moved from `final3-regen` into `final3` next to the original `multiscale.$PARAMS.zarr` (with `stitched*.zarr` symlinks to `../final`). Re-running into them would overwrite the validated Step 1 planes and the re-anchored `mesh` / `invmap` in place (knife-edge slices such as `z = 6623` can land in the other basin, see **3C**), and `N-planes-align.sh` would finish by moving a newly warped volume *inside* the reference `multiscale.$PARAMS.zarr/s0` directory.
+
 ### 3A. Main Stack (`z = 1280 .. 19380`)
 The initial full-stack stitch (Jan 20–23, 2026, commit `9b96fb4`) used `overlaps_s0 = (100, 200)` (`(50, 100)` at `scale=1`):
 
 ```zsh
-OUT_STITCH=/nrs/cellmap/arthurb/aphid/final
-
 # 1. Run z=1280 first (or let LSB_JOBINDEX==1280 write .zarray metadata):
 ./1-plane-stitch.sh 1 64 4 0.01 0.1 150,50,150,50 1280 19380 $OUT_STITCH 1024 100,200
 ```
@@ -161,10 +190,9 @@ Because Step 2 (`N-planes-mesh.py`) relaxes sequentially downward from `midz = 1
 
 ## 4. Step 2: Aligning Adjacent Z Planes & Building Multiscale Pyramid
 
-Symlink the Step 1 outputs into `$OUT_ALIGN` and run `N-planes-align.sh`:
+Symlink the Step 1 outputs into the new, empty `$OUT_ALIGN` (see **Paths Used in Sections 3–5**; it must not be `$REF`) and run `N-planes-align.sh`:
 
 ```zsh
-OUT_ALIGN=/nrs/cellmap/arthurb/aphid/final3
 mkdir -p $OUT_ALIGN
 ln -s $OUT_STITCH/stitched.s0.zarr $OUT_ALIGN/stitched.s0.zarr
 ln -s $OUT_STITCH/stitched-mesh.s0.zarr $OUT_ALIGN/stitched-mesh.s0.zarr
@@ -173,6 +201,8 @@ ln -s $OUT_STITCH/stitched-invmap-box.s0.zarr $OUT_ALIGN/stitched-invmap-box.s0.
 
 ./N-planes-align.sh "data-aphid-N-planes" $OUT_ALIGN 1280 19380 256,128,64 64,32,16 1,2 0.01 0.1 256 128 64 64
 ```
+
+`N-planes-align.sh` writes `warped.$PARAMS.zarr` into `$OUT_ALIGN`, and its last two jobs build `$OUT_ALIGN/multiscale.$PARAMS.zarr/s1..s4` and then move `warped.$PARAMS.zarr` to `$OUT_ALIGN/multiscale.$PARAMS.zarr/s0`; the regenerated `s0` is therefore at `$OUT_ALIGN/multiscale.$PARAMS.zarr/s0` once all jobs are done.
 
 **Parameters:**
 - `data_loader = "data-aphid-N-planes"`
@@ -193,7 +223,7 @@ ln -s $OUT_STITCH/stitched-invmap-box.s0.zarr $OUT_ALIGN/stitched-invmap-box.s0.
 - To ensure `invmap.*.zarr` remains locked to `< 0.15 px` of the surviving `aphid/final3/multiscale.*.zarr` all the way down to `z = 1280` for accurate 3D `reverse-map.jl` queries, run `N-planes-reanchor-mesh.py` across `z = 5597 .. 1280` (either sequentially from `5597 -> 1280` with `--seed-from-above` or in parallel GPU slabs), followed by `N-planes-invmap.py`:
 
 ```zsh
-REF_S0=/nrs/cellmap/arthurb/aphid/final3/multiscale.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr/s0
+REF_S0=$REF/multiscale.$PARAMS.zarr/s0     # the surviving original (read-only), not anything under $OUT_ALIGN
 
 conda run -n multi-sem python -u ./N-planes-reanchor-mesh.py \
     data-aphid-N-planes $OUT_ALIGN $OUT_STITCH $REF_S0 5597 1280 \
@@ -219,16 +249,19 @@ conda run -n multi-sem python -u ./N-planes-invmap.py \
 Compares `.zarray` metadata, compressed Zstd chunk files on disk, and decompressed `UInt8` voxel values in parallel (`Threads.@threads`):
 
 ```zsh
+# reference (original) first, regenerated candidate second:
 ~/.juliaup/bin/julia +1.12 --project=. -t auto ./verify-zarr.jl \
-    /nrs/cellmap/arthurb/aphid/final3/multiscale.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr/s0 \
-    /nrs/cellmap/arthurb/aphid/final3-regen/warped.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr \
+    $REF/multiscale.$PARAMS.zarr/s0 \
+    $OUT_ALIGN/multiscale.$PARAMS.zarr/s0 \
     --z-chunks 122,146,161,249,250,251,302 --z-range 5598,19379
 ```
+
+If the final `multiscale` / `mv` jobs of `N-planes-align.sh` have not run yet, the candidate is still at `$OUT_ALIGN/warped.$PARAMS.zarr` (this is how the check below was originally run).
 
 *(Full verification across all 7 upper diagnostic Z-chunks `122, 146, 161, 249, 250, 251, 302` spanning `z = 5598..19379` (`13,782` consecutive slices) confirmed `100.000000%` of decompressed `uint8` voxels (`voxel_mismatches = 0, max_abs_diff = 0`) and `142,096` compressed Zstd chunk files on disk are byte-for-byte identical.)*
 
 ### 5B. Reverse-Map Points from Aligned Zarr to Raw Tiles (`reverse-map.jl`)
-Maps 0-based Neuroglancer coordinates `x,y,z` at any pyramid level (`--level 0..4`) through Step 2 (`invmap.*.zarr`, using the exact `BSpline(Linear())` + `sx, sy` convention from `warp.jl`) and Step 1 (`stitched-invmap.s0.zarr` + `stitched-invmap-box.s0.zarr`, respecting painter's order and tile margins) back to `(tile_id, x_raw, y_raw)` in the raw MultiSEM HDF5 tile:
+Maps 0-based Neuroglancer coordinates `x,y,z` at any pyramid level (`--level 0..4`) through Step 2 (`invmap.*.zarr`, using the exact `BSpline(Linear())` + `sx, sy` convention from `warp.jl`) and Step 1 (`stitched-invmap.s0.zarr` + `stitched-invmap-box.s0.zarr`, respecting painter's order and tile margins) back to `(tile_id, x_raw, y_raw)` in the raw MultiSEM HDF5 tile. The example queries the published transforms in `/nrs/cellmap/arthurb/aphid/final3` and `/nrs/cellmap/arthurb/aphid/final`; to query a fresh regeneration instead, pass `--align-basepath $OUT_ALIGN --stitch-basepath $OUT_STITCH`:
 
 ```zsh
 ~/.juliaup/bin/julia +1.12 --project=. ./reverse-map.jl \
@@ -252,7 +285,7 @@ Evaluated by mapping every pixel of `128 × 128` tissue patches (`6` tile interi
 
 ### 5C. Minimal Files Needed to Reverse the Transforms
 To reverse-map coordinates from the aligned multiscale Zarr back to raw MultiSEM tiles, **you only need to retain the `*invmap*` Zarr directories—nothing else from intermediate stages is required**:
-1. Step 2 (`$OUT_ALIGN`): `invmap.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr`
-2. Step 1 (`$OUT_STITCH`): `stitched-invmap.s0.zarr` and `stitched-invmap-box.s0.zarr`
+1. Step 2 (`$OUT_ALIGN`; published copy in `/nrs/cellmap/arthurb/aphid/final3`): `invmap.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr`
+2. Step 1 (`$OUT_STITCH`; published copy in `/nrs/cellmap/arthurb/aphid/final`): `stitched-invmap.s0.zarr` and `stitched-invmap-box.s0.zarr`
 
 Intermediate arrays such as `stitched.s0.zarr`, `stitched-mesh.s0.zarr`, `flow.*.zarr`, and `mesh.*.zarr` are **not** needed to invert coordinates once alignment and verification are complete.
