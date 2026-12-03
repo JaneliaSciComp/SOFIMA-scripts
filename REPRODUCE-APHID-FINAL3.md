@@ -205,7 +205,17 @@ Maps 0-based Neuroglancer coordinates `x,y,z` at any pyramid level (`--level 0..
     10000,4000,10330
 ```
 
-*(End-to-end verification across `120` 3D points spanning `z = 1300 .. 19300` — mapping coordinates in surviving `aphid/final3/multiscale.*.zarr` across `--level 0..4` (`0.0000 px` multi-level discrepancy) through `reverse-map.jl` to raw MultiSEM HDF5 `mipmap.0` tiles — achieved **`0.212 px` overall median registration error** (`0.212 px` median across `z <= 5597`, including `0.162 px` at `z = 1300`, `0.135 px` at `z = 4234`, and `0.196 px` at `z = 5597`; `0.302 px` median across `z > 5597`).)*
+#### Per-Pixel Spatial Registration Accuracy (`reverse-map.jl`, `s0` pixels, `8 nm/px`)
+Evaluated by mapping every pixel of `128 × 128` tissue patches (`6` tile interiors + `3` tile-seam probes per slice; multiscale `--level 0..4` discrepancy = `0.0000 px`) through `reverse-map.jl` back to `stitched.s0.zarr` (Step 2) and to the raw MultiSEM HDF5 `mipmap.0` tiles (End-to-End):
+
+| Z-Slice Regime | Step 2 (`REF <-> stitched.s0`) Median / P95 / Max | End-to-End (`REF <-> Raw HDF5`) Median / P95 / Max | Notes |
+| :--- | :--- | :--- | :--- |
+| **`z > 5597` (`5598 .. 19379`, `13,782` bit-exact slices)** | **`0.0000` / `0.0000` / `0.0000 px`** | **`0.0200` / `0.1020` / `0.1414 px`** | Spatially & voxel-for-voxel exact (`0` voxel mismatches); single-pass vs two-pass `uint8` Lanczos4 rounding accounts for the `0.02 px` (`0.0000 px` at `z = 10330`). |
+| **`z < 5597` clean slices (`1280 .. 5596`, excl. 17 bad Step-1 slices)** | **`0.0447` / `0.5024` / `4.2435 px`** | **`0.0632` / `0.5660` / `4.2570 px`** | For `z = 3050 .. 5596`, `max = 0.201 px`; `> 0.5 px` tail occurs only on small `< 100`-node peripheral tissue islands surrounded by resin in `z = 1550 .. 2250`. |
+| **17 known `z <= 5597` Step-1 seam-diff slices** *(listed below)* | **`0.0721` / `0.5601` / `9.4411 px`** | **`0.0825` / `0.5390` / `9.5372 px`** | `15 / 17` slices have `max <= 1.36 px` (e.g. `z = 5597`: `0.072 / 0.165 px`, `z = 4234`: `0.108 / 0.539 px`); `6.39` & `9.54 px` maxima occur on an isolated `< 100`-node tissue lobe in `Tile(0,1)` on `z = 2111` & `2109`. |
+| **All `z <= 5597` combined (`1280 .. 5597`, `4,318` slices)** | **`0.0566` / `0.5385` / `9.4411 px`** | **`0.0721` / `0.5660` / `9.5372 px`** | Re-anchored via `N-planes-reanchor-mesh.py` (`--checkpoint-every 32`). |
+
+*17 historical Jan 20, 2026 Step-1 seam-diff slices in `z <= 5597`:* `2109, 2111, 2129, 2164, 2165, 2172, 2523, 3792, 3900, 4234, 4523, 4770, 4780, 5137, 5287, 5288, 5597`.
 
 ### 5C. Minimal Files Needed to Reverse the Transforms
 To reverse-map coordinates from the aligned multiscale Zarr back to raw MultiSEM tiles, **you only need to retain the `*invmap*` Zarr directories—nothing else from intermediate stages is required**:
