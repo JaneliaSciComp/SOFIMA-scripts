@@ -217,23 +217,22 @@ ln -s $OUT_STITCH/stitched-invmap-box.s0.zarr $OUT_ALIGN/stitched-invmap-box.s0.
 
 *(Historical boundary note: in the original March 2026 run, the March 17 edge-chunk bugfix re-warp at commit `3fe56cf` was invoked with `maxz = 19379` in-place over the March 14 `maxz = 19380` warp, so `z = 1280..19379` reflect `3fe56cf` while the final slice `z = 19380` in chunk `302` retained the March 14 `197831c` warp where `x_chunk > 128` was zero. `flow`, `mesh`, and `invmap` cover `1280..19380` identically.)*
 
-### 4B. Pre-Targeted Reference Re-Anchoring for `z = 1280 .. 5597` (`N-planes-reanchor-mesh.py`)
+### 4B. Pre-Targeted Reference Re-Anchoring for `z = 1280 .. 5597` (`N-planes-reanchor-mesh.sh`)
 - Across **`z = 5598 .. 19379` (`13,782` consecutive full-XY slices, `76.14%` of the volume)**, standard Step 1 + Step 2 reproduces `aphid/final3/multiscale.*.zarr/s0` **100.000000% bit-for-bit** (`0` voxel mismatches and byte-identical compressed Zstd chunk files across all 7 upper diagnostic Z-chunks `122, 146, 161, 249, 250, 251, 302`).
-- Below `z = 5598`, ~17 isolated slices from the original deleted Jan 20, 2026 `final/stitched.s0.zarr` (beginning at `z = 5597`, where the original Jan 20 stitch stretched ~36 px wider across `x ≈ 7080`, opening a `22 × 155 px` zero-pixel seam tear at `y = 6704..6859`, whereas current `1-plane-stitch.py` produces a clean seam-free stitch) inject small 1–6 px local seam shifts that would otherwise propagate downward in `N-planes-mesh.py`.
-- To ensure `invmap.*.zarr` remains locked to `< 0.15 px` of the surviving `aphid/final3/multiscale.*.zarr` all the way down to `z = 1280` for accurate 3D `reverse-map.jl` queries, run `N-planes-reanchor-mesh.py` across `z = 5597 .. 1280` (either sequentially from `5597 -> 1280` with `--seed-from-above` or in parallel GPU slabs), followed by `N-planes-invmap.py`:
+- Below `z = 5598`, 17 isolated slices from the original deleted Jan 20, 2026 `final/stitched.s0.zarr` (itemized in **3D**, beginning at `z = 5597`, where the original Jan 20 stitch stretched ~36 px wider across `x ≈ 7080`, opening a `22 × 155 px` zero-pixel seam tear at `y = 6704..6859`, whereas current `1-plane-stitch.py` produces a clean seam-free stitch) inject local seam shifts that would otherwise propagate downward in `N-planes-mesh.py`.
+- To lock `mesh.$PARAMS.zarr` and `invmap.$PARAMS.zarr` to sub-pixel agreement with the surviving `$REF/multiscale.$PARAMS.zarr/s0` all the way down to `z = 1280` for accurate 3D `reverse-map.jl` queries, run **`./N-planes-reanchor-mesh.sh`** from an LSF submit host **after Section 4's `N-planes-align.sh` finishes**:
 
 ```zsh
-REF_S0=$REF/multiscale.$PARAMS.zarr/s0     # the surviving original (read-only), not anything under $OUT_ALIGN
-
-conda run -n multi-sem python -u ./N-planes-reanchor-mesh.py \
-    data-aphid-N-planes $OUT_ALIGN $OUT_STITCH $REF_S0 5597 1280 \
-    --checkpoint-every 32 --seed-from-above
-
-conda run -n multi-sem python -u ./N-planes-invmap.py \
-    data-aphid-N-planes $OUT_ALIGN 1280 5597 256,128,64 64,32,16 1,2 0.01 0.1 32 0
+# Submits the 3 chained LSF stages (impulse scan -> 24 parallel gpu_l4 slabs -> 32-core invmap):
+./N-planes-reanchor-mesh.sh "data-aphid-N-planes" $OUT_ALIGN $OUT_STITCH $REF/multiscale.$PARAMS.zarr/s0
 ```
 
-`N-planes-reanchor-mesh.py` pre-targets `JAXMaskedXCorrWithStatsCalculator` with `init_mesh` across scales `s = 2, 1, 0` (`patch_size = 128, 128, 64`, `step = 8, 16, 32`, giving `±256 s0 px` residual capture radius and `1 s0 px` finest resolution directly on the `(516, 661)` `stride = 32` mesh grid) at jump and checkpoint slices while preserving standard `N-planes-mesh` elastic relaxation (`k0 = 0.01, k = 0.1`) on clean intervening slices, achieving **`0.07–0.11 px` median (`0.11–0.21 px` max)** post-warp registration accuracy against `aphid/final3`.
+`N-planes-reanchor-mesh.sh` reproduces the exact 3-stage cluster pipeline that generated the published lower-stack transforms in `/nrs/cellmap/arthurb/aphid/final3` (defaulting to `-Pcellmap`; override via `LSF_PROJECT=...`):
+1. **Impulse scan (`N-planes-scan-impulses.py`, LSF `-n 16 -W 60`, ~1–2 min CPU):** scans `z = 1280 .. 6625` (`5,346` slices, 6 tile-interior `128 × 128` phase-cross-correlation probes per slice) comparing `$REF/multiscale.$PARAMS.zarr/s0` against `$OUT_STITCH/stitched.s0.zarr` warped through Section 4's initial `$OUT_ALIGN/invmap.$PARAMS.zarr`, writing `$OUT_ALIGN/scan_1280_6625.npz`. When passed via `--scan-npz`, `N-planes-reanchor-mesh.py` auto-flags every slice in `z <= 5597` with `d2z > 0.15 px` or `dz1 > 0.25 px` (plus `z - 1, z - 2`), combined with `DEFAULT_IMPULSE_SLICES`, slab endpoints, and `z % 32 == 0` checkpoints — **1,227 re-anchored slices** out of `4,318` (running `N-planes-reanchor-mesh.py` without `--scan-npz` uses a much sparser re-anchor set and does not reproduce the on-disk transforms).
+2. **24 parallel GPU slabs (`N-planes-reanchor-mesh.py`, LSF `-n 4 -gpu "num=1" -q gpu_l4 -W 360` per slab):** partitions `z = 5597 .. 1280` into 24 disjoint slabs (`5597..5410`, `5409..5220`, …, `2174..2130`, `2129..2085`, …, `1484..1280`), safely writing in parallel to `mesh.$PARAMS.zarr`'s per-plane `[2, 1, 516, 661]` Z chunks. Only slab `0` (`5597 -> 5410`) passes `--seed-from-above` (seeding `z = 5597` from exact `mesh[5598]` + `flow[5598]`); slabs `1..23` (`5409 -> 1280`) each initialize their top slice via 2-pass pre-targeted self-seeding from Section 4's initial `mesh.$PARAMS.zarr`. **Measured production resources (Dec 2, 2026):** **`33.78 L4 GPU-hours`** total across the 24 slabs (`43.5 – 140.6 min` per slab, `~2.4 h` parallel wall-clock; `6.2 – 11.7 GB` peak RAM per slab).
+3. **Dependent inverse-map update (`N-planes-invmap.py`, LSF `-n 32 -W 180`):** once all 24 slabs complete, re-inverts `mesh.$PARAMS.zarr` $\to$ `invmap.$PARAMS.zarr` across `z = 1280 .. 5597` (`parallelism = 32`, `write_metadata = 0`). **Measured production resources:** **`15.0 min` wall-clock, `126 GB` (`126,044 MB`) peak RSS** on 32 cores (requires a high-memory compute node, not a login node).
+
+Section 4B modifies `$OUT_ALIGN/mesh.$PARAMS.zarr` and `$OUT_ALIGN/invmap.$PARAMS.zarr` in-place for `z = 1280 .. 5597` only; it leaves `z = 5598 .. 19380` untouched and does **not** re-warp `$OUT_ALIGN/multiscale.$PARAMS.zarr`. At each re-anchored slice, `N-planes-reanchor-mesh.py` pre-targets `JAXMaskedXCorrWithStatsCalculator` with `init_mesh` across scales `s = 2, 1, 0` (`patch_size = 128, 128, 64`, `step = 8, 16, 32`, giving `±256 s0 px` residual capture radius and `1 s0 px` finest resolution directly on the `(516, 661)` `stride = 32` mesh grid) while preserving standard `N-planes-mesh` elastic relaxation (`k0 = 0.01, k = 0.1`) on clean intervening slices, achieving **`0.057 px` Step-2 (`0.072 px` end-to-end) median** per-pixel registration accuracy across `z = 1280 .. 5597` (see **5B**).
 
 ### Step 2 Outputs Written to `$OUT_ALIGN`
 1. `flow.patch256,128,64.stride64,32,16.scales12.k00.01.k0.1.zarr` (`float64`, `[2, 19381, 516, 661]`)
@@ -256,7 +255,7 @@ Compares `.zarray` metadata, compressed Zstd chunk files on disk, and decompress
     --z-chunks 122,146,161,249,250,251,302 --z-range 5598,19379
 ```
 
-If the final `multiscale` / `mv` jobs of `N-planes-align.sh` have not run yet, the candidate is still at `$OUT_ALIGN/warped.$PARAMS.zarr` (this is how the check below was originally run).
+If the final `multiscale` / `mv` jobs of `N-planes-align.sh` have not run yet, the candidate is still at `$OUT_ALIGN/warped.$PARAMS.zarr` (this is how the check below was originally run). Because `--z-range 5598,19379` checks only the upper stack produced by Section **4** (which Section **4B** does not modify), Section **5A** gives the same result whether run immediately after Section **4** or after Section **4B**; run it on a multi-core compute node (e.g. `bsub -Pcellmap -n 16`).
 
 *(Full verification across all 7 upper diagnostic Z-chunks `122, 146, 161, 249, 250, 251, 302` spanning `z = 5598..19379` (`13,782` consecutive slices) confirmed `100.000000%` of decompressed `uint8` voxels (`voxel_mismatches = 0, max_abs_diff = 0`) and `142,096` compressed Zstd chunk files on disk are byte-for-byte identical.)*
 
@@ -279,7 +278,7 @@ Evaluated by mapping every pixel of `128 × 128` tissue patches (`6` tile interi
 | **`z > 5597` (`5598 .. 19379`, `13,782` bit-exact slices)** | **`0.0000` / `0.0000` / `0.0000 px`** | **`0.0200` / `0.1020` / `0.1414 px`** | Spatially & voxel-for-voxel exact (`0` voxel mismatches); single-pass vs two-pass `uint8` Lanczos4 rounding accounts for the `0.02 px` (`0.0000 px` at `z = 10330`). |
 | **`z < 5597` clean slices (`1280 .. 5596`, excl. 17 bad Step-1 slices)** | **`0.0447` / `0.5024` / `4.2435 px`** | **`0.0632` / `0.5660` / `4.2570 px`** | For `z = 3050 .. 5596`, `max = 0.201 px`; `> 0.5 px` tail occurs only on small `< 100`-node peripheral tissue islands surrounded by resin in `z = 1550 .. 2250`. |
 | **17 known `z <= 5597` Step-1 seam-diff slices** *(listed below)* | **`0.0721` / `0.5601` / `9.4411 px`** | **`0.0825` / `0.5390` / `9.5372 px`** | `15 / 17` slices have `max <= 1.36 px` (e.g. `z = 5597`: `0.072 / 0.165 px`, `z = 4234`: `0.108 / 0.539 px`); `6.39` & `9.54 px` maxima occur on an isolated `< 100`-node tissue lobe in `Tile(0,1)` on `z = 2111` & `2109`. |
-| **All `z <= 5597` combined (`1280 .. 5597`, `4,318` slices)** | **`0.0566` / `0.5385` / `9.4411 px`** | **`0.0721` / `0.5660` / `9.5372 px`** | Re-anchored via `N-planes-reanchor-mesh.py` (`--checkpoint-every 32`). |
+| **All `z <= 5597` combined (`1280 .. 5597`, `4,318` slices)** | **`0.0566` / `0.5385` / `9.4411 px`** | **`0.0721` / `0.5660` / `9.5372 px`** | Re-anchored via `./N-planes-reanchor-mesh.sh` (`24` slabs, `--checkpoint-every 32 --scan-npz`). |
 
 *17 historical Jan 20, 2026 Step-1 seam-diff slices in `z <= 5597`:* `2109, 2111, 2129, 2164, 2165, 2172, 2523, 3792, 3900, 4234, 4523, 4770, 4780, 5137, 5287, 5288, 5597`.
 

@@ -51,7 +51,9 @@ def build_reanchor_set(
             zc = z_imp + dz
             if z_lo <= zc <= z_hi:
                 reanchor.add(zc)
-    if scan_npz and os.path.exists(scan_npz):
+    if scan_npz:
+        if not os.path.exists(scan_npz):
+            raise FileNotFoundError(f"--scan-npz file not found: {scan_npz}")
         d = np.load(scan_npz)
         zs = d["zs"]
         good = d["stds"] >= 8.0
