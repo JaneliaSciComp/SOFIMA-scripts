@@ -16,7 +16,10 @@ k=$9
 batch_size=${10}
 chunk=${11}
 
-./provenance.py check-clean "$data_loader" || exit 1
+# not "|| exit 1": the site LSF profile aliases exit to "true;exit", which would make that exit unconditionally
+if ! ./provenance.py check-clean "$data_loader"; then
+    exit 1
+fi
 
 source ./${data_loader}.sh
 

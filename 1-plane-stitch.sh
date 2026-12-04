@@ -17,7 +17,10 @@ outpath=$9
 chunk_size=${10}
 overlaps=${11:-100,200,400,800}
 
-./provenance.py check-clean "data-aphid-1-plane" || exit 1
+# not "|| exit 1": the site LSF profile aliases exit to "true;exit", which would make that exit unconditionally
+if ! ./provenance.py check-clean "data-aphid-1-plane"; then
+    exit 1
+fi
 
 bsub_flags=(-Pcellmap -n1 -gpu "num=1" -q gpu_l4 -W 1440)
 
