@@ -51,6 +51,10 @@ Maps a 0-based `(x_s0, y_s0, z_0based)` point in the final aligned `s0` Zarr:
   2. If `invmap_stitch` is provided, through Step 1 `invmap_stitch` + `box_stitch` (reverse painter's
      order `N_tiles:-1:1`) to 0-based `(tile_id, x_raw, y_raw)` in the raw MultiSEM HDF5 tile;
      otherwise returns single-tile coordinates `("0-0-0", x_plane, y_plane)`.
+
+Returns a `Dict` that is always valid JSON. If the point lies outside the region covered by the Step 2
+inverse map, the plane coordinates (`stitched_s0_xy` / `pre_align_s0_xy`) and `raw_tile` are `nothing`;
+if it lies in the stitched plane but on no tile, only `raw_tile` is `nothing`.
 """
 function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int, invmap_align;
                            stride_align::Int,
@@ -72,6 +76,17 @@ function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int, invmap_align;
     p1, p2 = Float64(x_s0) + 1.0, Float64(y_s0) + 1.0  # 1-based target pixel as in warp.jl
     dx::Float32 = itpx2(p1, p2)
     dy::Float32 = itpy2(p1, p2)
+    # a point outside the region the Step 2 inverse map covers has no source: the interpolant gives NaN
+    # there, which JSON cannot represent, so report it as nulls and let the caller carry on with the
+    # other points
+    if !(isfinite(dx) && isfinite(dy))
+        return Dict(
+            "z" => z_0based,
+            "final_s0_xy" => [Float64(x_s0), Float64(y_s0)],
+            (invmap_stitch === nothing ? "pre_align_s0_xy" : "stitched_s0_xy") => nothing,
+            "raw_tile" => nothing,
+        )
+    end
     x_stitched = Float64(x_s0) + dx
     y_stitched = Float64(y_s0) + dy
 
@@ -108,7 +123,10 @@ function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int, invmap_align;
             itpy1 = extrapolate(scale(interpolate(inv1_z[1:w, 1:h, 2, t], BSpline(Linear())), gx, gy), NaN32)
             x_raw = Float64(itpx1(x_stitched, y_stitched))
             y_raw = Float64(itpy1(x_stitched, y_stitched))
-            if (ml <= x_raw < img_w - (mr + 1)) && (mt <= y_raw < img_h - (mb + 1))
+            # sofima's render_tiles decides a tile's footprint by Lanczos-warping a mask that is 1 on raw
+            # pixels ml : img_w-(mr+1)-1 (likewise in y) and keeping what rounds to non-zero, so the
+            # footprint ends half a pixel outside the first and last masked pixels
+            if (ml - 0.5 <= x_raw < img_w - (mr + 1) - 0.5) && (mt - 0.5 <= y_raw < img_h - (mb + 1) - 0.5)
                 chosen = Dict(
                     "tile_index" => t,
                     "tile_id" => tile_ids[t],

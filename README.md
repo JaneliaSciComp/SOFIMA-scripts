@@ -168,6 +168,8 @@ julia +1.12 --project=. ./reverse-map.jl \
     10000,4000,5000
 ```
 
+The script prints one JSON record per point, in the order given. A point outside the region covered by the Step 2 inverse map gets `null` for its plane coordinates (`stitched_s0_xy`, or `pre_align_s0_xy` for single-tile stacks) and for `raw_tile`; a point that lands in the stitched plane but on no tile gets `"raw_tile": null`. The other points are still mapped.
+
 ### Minimal Files Required to Invert Transforms
 Once alignment and `multiscale.*.zarr` generation are complete, **only the `*invmap*` Zarr directories need to be retained** to reverse-map coordinates back to raw tiles:
 1. **Step 2 (`<align-basepath>`)**: `invmapX.<params>.zarr` *(or `invmap.<params>.zarr` for non-distributed runs)*
