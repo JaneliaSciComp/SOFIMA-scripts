@@ -80,6 +80,13 @@ parser.add_argument(
     default="100,200,400,800",
     help="comma-separated tile overlaps (in s0 pixels) to test during coarse rigid stitching",
 )
+parser.add_argument(
+    "--coarse-offsets",
+    default="",
+    help="';'-separated overrides of coarse tile-pair offsets, applied after they are estimated; "
+         "H,x,y is the pair (x,y)->(x+1,y) and V,x,y the pair (x,y)->(x,y+1); the value is "
+         "<x offset>:<y offset> in pixels at <scale>, e.g. 'H,0,0=-76:-10;V,1,0=-1:-125'",
+)
 
 args = parser.parse_args()
 
@@ -108,6 +115,7 @@ print("outpath =", outpath)
 print("write_metadata =", write_metadata)
 print("chunk_size =", chunk_size)
 print("overlaps_s0 =", overlaps_s0)
+print("coarse_offsets =", args.coarse_offsets)
 
 data = importlib.import_module(os.path.basename(data_loader))
 
@@ -121,6 +129,15 @@ cx, cy = stitch_rigid.compute_coarse_offsets(data.tile_space, tile_map,
             overlaps_xy=(tuple(x//2**scale_int for x in overlaps_s0),
                          tuple(x//2**scale_int for x in overlaps_s0)),
             min_overlap=patch_size)
+# the estimate for a tile pair can depend on which convolution algorithm XLA picks at run time (it is
+# used to find correlation peaks), so log what was found and allow it to be pinned
+for item in [t for t in args.coarse_offsets.split(";") if t]:
+    pair, value = item.split("=")
+    kind, px, py = pair.split(",")
+    arr = cx if kind == "H" else cy
+    arr[:, 0, int(py), int(px)] = [float(v) for v in value.split(":")]
+print("cx =", np.squeeze(cx).tolist())
+print("cy =", np.squeeze(cy).tolist())
 if np.any(np.isinf(cx)) or np.any(np.isinf(cy)):
     print("ERROR: some coarse offsets are infinite! exiting")
     exit()
