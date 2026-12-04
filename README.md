@@ -67,7 +67,7 @@ Run all LSF launch scripts from an LSF submit host (e.g. `login1`).
 ### 1. Stitching Multi-Tile 2D Planes (`1-plane-stitch.sh`)
 
 ```zsh
-./1-plane-stitch.sh <scale> <patch_size> <stride> <k0> <k> <margins> <min_z> <max_z> <outpath> <chunk_size> [overlaps]
+./1-plane-stitch.sh <scale> <patch_size> <stride> <k0> <k> <margins> <min_z> <max_z> <outpath> <chunk_size> [overlaps] [coarse_offsets]
 ```
 
 Example (`aphid` `2x3` MultiSEM tiles, `s1` flow/mesh + `s0` rendering):
@@ -78,6 +78,8 @@ Example (`aphid` `2x3` MultiSEM tiles, `s1` flow/mesh + `s0` rendering):
 
 - `margins`: `top,bottom,left,right` pixels cropped from each raw tile edge during `s0` rendering.
 - `overlaps` *(optional, default `100,200,400,800`)*: comma-separated candidate tile overlaps (in `s0` pixels) tested during coarse rigid stitching.
+- `coarse_offsets` *(optional, default none)*: pins the coarse offset of named tile pairs after it is estimated, e.g. `'H,1,1=-109:0'` or `'H,0,0=-76:-10;V,1,0=-1:-125'`. `H,x,y` is the pair `(x, y) -> (x+1, y)`, `V,x,y` the pair `(x, y) -> (x, y+1)`, and the value is `<x offset>:<y offset>` in pixels at `<scale>`. The same pins apply to every slice of the job array, so use it to re-stitch single slices. Each job's log prints the offsets it used as `cx = ...` and `cy = ...`.
+  - *Why it exists:* where a tile pair overlaps mostly in resin, the estimate can differ from run to run (XLA picks the GPU convolution algorithm used for peak finding at run time), and the alternatives are whole-pixel offsets tens of pixels apart. To reproduce a plane exactly, or to correct one where the wrong candidate won, pin the offset. Everything after the coarse offsets is deterministic.
 - Re-running individual outlier slices into an existing `<outpath>` automatically detects `stitched.s0.zarr/.zarray` and sets `write_metadata=0`.
 
 ### 2. Aligning a 3D Stack of Planes (`N-planes-align.sh`)
@@ -127,6 +129,22 @@ Example:
 ```zsh
 julia +1.12 --project=. ./copy-z-plane.jl /path/to/override/stitched.s0.zarr /path/to/final/stitched.s0.zarr 15991 16005 16068
 ```
+
+---
+
+## Comparing Two Zarr Arrays (`verify-zarr.jl`)
+
+`verify-zarr.jl` checks whether a regenerated Zarr array is identical to a reference. It handles 3D `uint8` arrays stored with `/`-separated chunk directories (`stitched.s0.zarr`, `warped.*.zarr`, `multiscale.*.zarr/s<N>`). It compares the `.zarray` metadata, then the compressed chunk files byte for byte, and decompresses and compares voxels only for chunks whose files differ. It prints `VERIFICATION RESULT: PASS` (metadata equal, same set of chunk files, no voxel differences) or `FAIL`, and exits with status 0 or 1.
+
+```zsh
+# reference first, candidate second; both are array directories (e.g. .../multiscale.<params>.zarr/s0)
+julia +1.12 --project=. -t auto ./verify-zarr.jl <ref.zarr> <candidate.zarr> \
+    [--z-chunks 122,146,161] [--z-range 5598,19379] [--decompress-all]
+```
+
+- `--z-chunks`: only compare these top-level chunk directories (for a `[1, Y, X]`-chunked `stitched.s0.zarr` these are slice numbers).
+- `--z-range`: 0-based inclusive slice range to which the voxel comparison of differing chunks is limited.
+- `--decompress-all`: also decompress and compare chunks whose compressed files are already identical.
 
 ---
 
