@@ -4,7 +4,7 @@ const TILE_IDS = ["0-0-0", "0-0-1", "0-0-2", "0-1-0", "0-1-1", "0-1-2"]
 const TILE_KEYS_XY = [(0, 0), (1, 0), (2, 0), (0, 1), (1, 1), (2, 1)]
 
 """
-    reverse_map_point(x_s0, y_s0, z_0based, curr_size_xy, invmap_align, invmap_stitch, box_stitch;
+    reverse_map_point(x_s0, y_s0, z_0based, invmap_align, invmap_stitch, box_stitch;
                       stride_align=32, tile_size_yx=(8250, 7042))
 
 Maps a 0-based `(x_s0, y_s0, z_0based)` point in the final aligned `s0` Zarr:
@@ -14,15 +14,17 @@ Maps a 0-based `(x_s0, y_s0, z_0based)` point in the final aligned `s0` Zarr:
      to 0-based `(tile_id, x_raw, y_raw)` in the raw unstitched MultiSEM HDF5 tile.
 """
 function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int,
-                           curr_size_xy::Tuple{Int,Int},
                            invmap_align, invmap_stitch, box_stitch;
                            stride_align::Int=32,
                            tile_size_yx::Tuple{Int,Int}=(8250, 7042))
     z_jl = z_0based + 1
 
     # Step 2: final aligned s0 -> stitched.s0 (exact mirror of N-planes-warp.jl + warp.jl)
-    sx = range(0, curr_size_xy[1] - 1, step=stride_align)
-    sy = range(0, curr_size_xy[2] - 1, step=stride_align)
+    # the grid axes follow from the invmap's own dimensions (one node every `stride_align` px starting
+    # at 0), which is the same grid as N-planes-warp.jl's range(0, size(stitched) - 1, step=stride), so
+    # stitched.s0.zarr is not needed here
+    sx = range(0, step=stride_align, length=size(invmap_align, 1))
+    sy = range(0, step=stride_align, length=size(invmap_align, 2))
     inv_x = Float32.(invmap_align[:, :, z_jl, 1])
     inv_y = Float32.(invmap_align[:, :, z_jl, 2])
     itpx2 = extrapolate(scale(interpolate(inv_x, BSpline(Linear())), sx, sy), NaN32)
@@ -89,7 +91,6 @@ if abspath(PROGRAM_FILE) == @__FILE__
             help = "0-based points formatted as x,y,z (Neuroglancer order)"
     end
     args = parse_args(ARGS, s)
-    curr = zopen(joinpath(args["stitch-basepath"], "stitched.s0.zarr"))
     inv2 = zopen(joinpath(args["align-basepath"], string("invmap.", args["params"], ".zarr")))
     inv1 = zopen(joinpath(args["stitch-basepath"], "stitched-invmap.s0.zarr"))
     box1 = zopen(joinpath(args["stitch-basepath"], "stitched-invmap-box.s0.zarr"))
@@ -102,7 +103,7 @@ if abspath(PROGRAM_FILE) == @__FILE__
         xs0 = px * scale_f + trans
         ys0 = py * scale_f + trans
         zs0 = round(Int, pz * scale_f + trans)
-        push!(out, reverse_map_point(xs0, ys0, zs0, (size(curr, 1), size(curr, 2)), inv2, inv1, box1))
+        push!(out, reverse_map_point(xs0, ys0, zs0, inv2, inv1, box1))
     end
     println(JSON.json(out, 2))
 end
