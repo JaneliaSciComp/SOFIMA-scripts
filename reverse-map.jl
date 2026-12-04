@@ -12,6 +12,10 @@ Maps a 0-based `(x_s0, y_s0, z_0based)` point in the final aligned `s0` Zarr:
      to 0-based `(x_stitched, y_stitched)` in `stitched.s0.zarr`.
   2. Through Step 1 `invmap_stitch` + `box_stitch` (reverse painter's order across tiles 6:-1:1)
      to 0-based `(tile_id, x_raw, y_raw)` in the raw unstitched MultiSEM HDF5 tile.
+
+Returns a `Dict` that is always valid JSON. If the point lies outside the region covered by the Step 2
+inverse map, `stitched_s0_xy` and `raw_tile` are `nothing`; if it lies in the stitched plane but on no
+tile, only `raw_tile` is `nothing`.
 """
 function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int,
                            invmap_align, invmap_stitch, box_stitch;
@@ -33,6 +37,17 @@ function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int,
     p1, p2 = Float64(x_s0) + 1.0, Float64(y_s0) + 1.0  # 1-based target pixel as in warp.jl
     dx::Float32 = itpx2(p1, p2)
     dy::Float32 = itpy2(p1, p2)
+    # a point outside the region the Step 2 inverse map covers has no source: the interpolant gives NaN
+    # there, which JSON cannot represent, so report it as nulls and let the caller carry on with the
+    # other points
+    if !(isfinite(dx) && isfinite(dy))
+        return Dict(
+            "z" => z_0based,
+            "final_s0_xy" => [Float64(x_s0), Float64(y_s0)],
+            "stitched_s0_xy" => nothing,
+            "raw_tile" => nothing,
+        )
+    end
     x_stitched = Float64(x_s0) + dx
     y_stitched = Float64(y_s0) + dy
 
