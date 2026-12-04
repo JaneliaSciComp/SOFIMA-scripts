@@ -53,7 +53,10 @@ function reverse_map_point(x_s0::Real, y_s0::Real, z_0based::Int,
             itpy1 = extrapolate(scale(interpolate(inv1_z[1:w, 1:h, 2, t], BSpline(Linear())), gx, gy), NaN32)
             x_raw = Float64(itpx1(x_stitched, y_stitched))
             y_raw = Float64(itpy1(x_stitched, y_stitched))
-            if (ml <= x_raw < img_w - (mr + 1)) && (mt <= y_raw < img_h - (mb + 1))
+            # sofima's render_tiles decides a tile's footprint by Lanczos-warping a mask that is 1 on raw
+            # pixels ml : img_w-(mr+1)-1 (likewise in y) and keeping what rounds to non-zero, so the
+            # footprint ends half a pixel outside the first and last masked pixels
+            if (ml - 0.5 <= x_raw < img_w - (mr + 1) - 0.5) && (mt - 0.5 <= y_raw < img_h - (mb + 1) - 0.5)
                 chosen = Dict(
                     "tile_index" => t,
                     "tile_id" => TILE_IDS[t],
