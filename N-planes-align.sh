@@ -38,7 +38,7 @@ if (( nslices % chunkz != 0 )) ; then
 fi
 
 # not "|| exit 1": the site LSF profile aliases exit to "true;exit", which would make that exit unconditionally
-if ! ./provenance.py check-clean "$data_loader"; then
+if ! conda run -n multi-sem --no-capture-output python ./provenance.py check-clean "$data_loader"; then
     exit 1
 fi
 
@@ -51,7 +51,7 @@ mask_params=scale${scale}.high_pass${high_pass}.uniform${uniform}.threshold${thr
 params=minz${minz}.maxz${maxz}.${mask_params}
 logfile=$basepath/mask.${params}.log
 bsub_stdout=`bsub ${bsub_flags_create_mask[@]} -oo $logfile \
-    julia -e "include(\"${data_loader}.jl\"); include(\"provenance.jl\"); \
+    julia +1.12 --project=. -e "include(\"${data_loader}.jl\"); include(\"provenance.jl\"); \
               curr = load_data(\"$basepath\", 0); \
               params = \"$mask_params\"; \
               create_mask(size(curr), $chunkxy, \"$basepath\", params); \
@@ -74,7 +74,7 @@ for z in $(seq $minz $nslices $maxz); do
     logfile=$basepath/mask.${params}.log
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_mask[@]} -oo $logfile -w ${mask_dependency} \
-        julia ./N-planes-mask.jl ${data_loader}.jl $basepath $z $maxz2 $scale $high_pass $uniform $threshold $close`
+        julia +1.12 --project=. ./N-planes-mask.jl ${data_loader}.jl $basepath $z $maxz2 $scale $high_pass $uniform $threshold $close`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     flow_dependency=${flow_dependency}done\($jobid\)'&&'
 done
@@ -182,7 +182,7 @@ align_params=patch${patch_size}.stride${stride}.scales${scales//,/}.k0${k0}.k${k
 params=minz${minz}.maxz${maxz}.${align_params}
 logfile=$basepath/warp.${params}.log
 bsub_stdout=`bsub ${bsub_flags_create_warp[@]} -oo $logfile -w "${warp_dependency%&&}" \
-    julia -e "include(\"${data_loader}.jl\"); include(\"provenance.jl\"); \
+    julia +1.12 --project=. -e "include(\"${data_loader}.jl\"); include(\"provenance.jl\"); \
               curr = load_data(\"$basepath\", 0); \
               params = \"$align_params\"; \
               create_warp(size(curr), $chunkxy, $chunkz, \"$basepath\", params); \
@@ -208,7 +208,7 @@ for z in $(seq $minz0 $nslices $maxz); do
     logfile=$basepath/warp.${params}.log
     grep -lqs Successfully $logfile && continue
     bsub_stdout=`bsub ${bsub_flags_warp[@]} -oo $logfile -w "${warp2_dependency%&&}" \
-        julia -t auto ./N-planes-warp.jl ${data_loader}.jl $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $chunkxy $chunkz`
+        julia +1.12 --project=. -t auto ./N-planes-warp.jl ${data_loader}.jl $basepath $minz2 $maxz2 $patch_size $stride $scales $k0 $k $chunkxy $chunkz`
     jobid=`expr match "$bsub_stdout" "$jobid_regex"`
     multiscale_dependency=${multiscale_dependency}done\($jobid\)'&&'
 done

@@ -1,4 +1,4 @@
-# SOFIMA Cluster Workflows (`multisem`)
+# SOFIMA Cluster Workflows
 
 Wrapper scripts around [SOFIMA](https://github.com/google-research/sofima) and Julia (`Zarr.jl` / `ImageTransformations.jl`) to submit dependent LSF jobs on the Janelia cluster for 2D multi-tile stitching, full-stack 3D elastic Z-alignment, and pairwise slab-interface alignment.
 
@@ -22,28 +22,48 @@ Dataset-specific I/O and cluster resource flags live in `data-*` plugin files ra
 
 ## Installation
 
-### 1. Python / Conda Environment (`multi-sem`)
-Create the Conda environment (with CUDA-enabled `jax` on GPU nodes) from the root of this repository:
+Nothing is cloned into this repository: `sofima` and `connectomics` are installed into the Conda environment.
+
+### 1. This Repository
 
 ```zsh
-conda env create -f environment.yaml
-conda activate multi-sem
+git clone https://github.com/JaneliaSciComp/SOFIMA-scripts.git
+cd SOFIMA-scripts
 ```
 
-### 2. Local `sofima` and `connectomics` Checkouts
-Clone the patched `sofima` fork (`useme5` branch) and `connectomics` into the repository root so Python imports them ahead of `site-packages`:
+Run every command below, and every launch script, from this directory.
+
+### 2. Python / Conda Environment (`multi-sem`)
 
 ```zsh
-git clone -b useme5 https://github.com/bjarthur/sofima.git sofima
-git clone https://github.com/google-research/connectomics.git connectomics
+CONDA_OVERRIDE_CUDA=12.6 conda env create -f environment.yaml
 ```
 
-### 3. Julia 1.12 Environment
-Instantiate `Project.toml` with Julia 1.12 (e.g. via [`juliaup`](https://github.com/JuliaLang/juliaup)):
+- The environment must be named `multi-sem`: the launch scripts call `conda run -n multi-sem`.
+- `environment.yaml` pins the CUDA build of JAX (`jax` / `jaxlib` `0.4.35`, built for CUDA 12.6). `CONDA_OVERRIDE_CUDA=12.6` lets Conda install it from a host without a GPU, such as a login node; on a GPU node it is not needed. With neither, the command stops with `nothing provides __cuda` rather than installing a CPU-only JAX.
+- `pip` then installs the patched `sofima` fork (branch `useme5` of https://github.com/bjarthur/sofima) and `connectomics`.
+
+### 3. Working on `sofima` (Optional)
+
+To change `sofima` itself, clone the fork anywhere outside this repository and install that checkout in place of the copy from step 2:
 
 ```zsh
+git clone -b useme5 https://github.com/bjarthur/sofima.git ../sofima
+conda run -n multi-sem pip install --no-deps -e ../sofima
+```
+
+Python then imports that checkout whatever the current directory, and the provenance (below) records its commit and refuses to launch while it has uncommitted changes.
+
+### 4. Julia 1.12 Environment
+
+Install Julia 1.12 with [`juliaup`](https://github.com/JuliaLang/juliaup) and install the package versions pinned in `Manifest.toml`:
+
+```zsh
+juliaup add 1.12
 julia +1.12 --project=. -e 'using Pkg; Pkg.instantiate()'
 ```
+
+The launch scripts call `julia +1.12 --project=.`, so their jobs use this version and this project whatever your `juliaup` default and `JULIA_PROJECT` are; `julia` (the `juliaup` launcher) must be on your `PATH`.
 
 ---
 
@@ -122,7 +142,7 @@ Example:
 
 ## Provenance & Clean-Git Guard
 
-- **Clean working tree check**: All `.sh` launchers run `./provenance.py check-clean <data_loader>` before submitting jobs, verifying that `SOFIMA-scripts`, `./sofima`, and `./connectomics` have no uncommitted modifications and that the data-loader plugin files are tracked in git. Set `ALLOW_DIRTY_GIT=1` only for throwaway tests.
+- **Clean working tree check**: All `.sh` launchers run `./provenance.py check-clean <data_loader>` before submitting jobs, verifying that this repository has no uncommitted modifications, that the data-loader plugin files are tracked in git, and that the commit of the `sofima` Python will import is known: either the one `pip` recorded when installing it from a git URL, or, for a `pip install -e` checkout, its `HEAD`, in which case that checkout must have no uncommitted modifications either. The check runs inside the `multi-sem` environment, so it sees the same `sofima` as the jobs. Set `ALLOW_DIRTY_GIT=1` only for throwaway tests.
 - **Zarr `.zattrs` lineage**: Every Zarr stage (`stitched*.zarr`, `mask.*.zarr`, `flow.*.zarr`, `mesh.*.zarr`, `meshXfine.*.zarr`, `invmap*.zarr`, `warped.*.zarr`, and `multiscale.*.zarr`) records an atomic `.zattrs["provenance"]` entry containing CLI arguments, parsed parameters, git remotes/branches/commits, Python/Julia package versions, and the upstream Zarr provenance chain.
 - **Copying patched Z-planes (`copy-z-plane.jl`)**: When re-stitching or patching specific 0-based Z-slices from an override Zarr into a destination Zarr, use `copy-z-plane.jl` so 0-based-to-1-based indexing and `.zattrs["provenance"]` propagation are handled automatically:
 

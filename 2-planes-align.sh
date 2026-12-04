@@ -17,7 +17,7 @@ batch_size=${10}
 chunk=${11}
 
 # not "|| exit 1": the site LSF profile aliases exit to "true;exit", which would make that exit unconditionally
-if ! ./provenance.py check-clean "$data_loader"; then
+if ! conda run -n multi-sem --no-capture-output python ./provenance.py check-clean "$data_loader"; then
     exit 1
 fi
 
@@ -46,7 +46,7 @@ dependency=done\($jobid\)
 # warp
 logfile=$basepath/warp.$params.log
 bsub_stdout=`bsub ${bsub_flags_warp[@]} -w "$dependency" -oo $logfile \
-    julia -t auto ./2-planes-warp.jl ${data_loader}.jl $basepath $top $bot $patch_size $stride $scales $k0 $k $chunk`
+    julia +1.12 --project=. -t auto ./2-planes-warp.jl ${data_loader}.jl $basepath $top $bot $patch_size $stride $scales $k0 $k $chunk`
 jobid=`expr match "$bsub_stdout" "$jobid_regex"`
 dependency=done\($jobid\)
 

@@ -24,11 +24,9 @@ end
 
 function collect_git_info(repo_root::AbstractString=_PROV_REPO_ROOT)
     info = Dict{String,Any}()
-    for (name, path) in (
-        ("SOFIMA-scripts", repo_root),
-        ("sofima", joinpath(repo_root, "sofima")),
-        ("connectomics", joinpath(repo_root, "connectomics")),
-    )
+    # only this repository: the Julia stages do not use sofima or connectomics, and the Python stages
+    # upstream of them record which sofima they imported
+    for (name, path) in (("SOFIMA-scripts", repo_root),)
         isdir(path) || continue
         rc, inside, _ = _git_cmd(path, "rev-parse", "--is-inside-work-tree")
         (rc == 0 && inside == "true") || continue
@@ -54,11 +52,9 @@ end
 function check_git_clean(; loader_names=String[], repo_root::AbstractString=_PROV_REPO_ROOT)
     get(ENV, "ALLOW_DIRTY_GIT", "") == "1" && return nothing
     errors = String[]
-    for (name, path) in (
-        ("SOFIMA-scripts", repo_root),
-        ("sofima", joinpath(repo_root, "sofima")),
-        ("connectomics", joinpath(repo_root, "connectomics")),
-    )
+    # only this repository: the Julia stages do not use sofima or connectomics, and the Python stages
+    # upstream of them record which sofima they imported
+    for (name, path) in (("SOFIMA-scripts", repo_root),)
         isdir(path) || continue
         rc, status, err = _git_cmd(path, "status", "--porcelain", "--untracked-files=no")
         if rc != 0

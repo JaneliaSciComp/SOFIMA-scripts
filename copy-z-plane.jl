@@ -3,7 +3,7 @@
 # and propagates .zattrs["provenance"] from source to destination.
 #
 # Usage:
-#   julia --project=. ./copy-z-plane.jl <src_zarr> <dst_zarr> <z_0based> [<z_0based> ...]
+#   julia +1.12 --project=. ./copy-z-plane.jl <src_zarr> <dst_zarr> <z_0based> [<z_0based> ...]
 
 using ArgParse, Zarr
 include(joinpath(@__DIR__, "provenance.jl"))

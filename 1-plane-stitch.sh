@@ -19,7 +19,7 @@ overlaps=${11:-100,200,400,800}
 coarse_offsets=${12:-}
 
 # not "|| exit 1": the site LSF profile aliases exit to "true;exit", which would make that exit unconditionally
-if ! ./provenance.py check-clean "data-aphid-1-plane"; then
+if ! conda run -n multi-sem --no-capture-output python ./provenance.py check-clean "data-aphid-1-plane"; then
     exit 1
 fi
 

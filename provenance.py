@@ -3,6 +3,7 @@
 
 import datetime
 import importlib.metadata
+import importlib.util
 import json
 import os
 import platform
@@ -11,12 +12,6 @@ import sys
 import tempfile
 
 REPO_ROOT = os.path.dirname(os.path.abspath(__file__))
-SUBREPOS = (
-    ("SOFIMA-scripts", REPO_ROOT),
-    ("sofima", os.path.join(REPO_ROOT, "sofima")),
-    ("connectomics", os.path.join(REPO_ROOT, "connectomics")),
-)
-
 _PY_PACKAGES = (
     ("jax", "jax"),
     ("jaxlib", "jaxlib"),
@@ -26,6 +21,8 @@ _PY_PACKAGES = (
     ("opencv", "opencv-python"),
     ("tensorstore", "tensorstore"),
     ("h5py", "h5py"),
+    ("connectomics", "connectomics"),
+    ("sofima", "sofima"),
 )
 
 
@@ -39,33 +36,89 @@ def _git(repo_dir, *args):
     return res.returncode, res.stdout.strip(), res.stderr.strip()
 
 
+def _git_repo_info(path):
+    """Remote, branch, commit and dirty flag of the git worktree at `path` (None if it is not one)."""
+    if not os.path.isdir(path):
+        return None
+    rc, inside, _ = _git(path, "rev-parse", "--is-inside-work-tree")
+    if rc != 0 or inside != "true":
+        return None
+    _, commit, _ = _git(path, "rev-parse", "HEAD")
+    _, branch, _ = _git(path, "rev-parse", "--abbrev-ref", "HEAD")
+    # prefer the branch's upstream, then a remote that already has this commit (a fork is often not
+    # called "origin"), then "origin", then whatever remote there is
+    remote_name = ""
+    rc_up, upstream, _ = _git(path, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{upstream}")
+    if rc_up == 0 and "/" in upstream:
+        remote_name = upstream.split("/", 1)[0]
+    if not remote_name:
+        _, refs, _ = _git(path, "for-each-ref", "--contains", "HEAD", "--format=%(refname:short)", "refs/remotes")
+        names = [r.split("/", 1)[0] for r in refs.splitlines() if "/" in r]
+        if names:
+            remote_name = "origin" if "origin" in names else names[0]
+    if not remote_name:
+        _, remotes_out, _ = _git(path, "remote")
+        names = remotes_out.splitlines()
+        remote_name = "origin" if "origin" in names else (names[0] if names else "")
+    remote = _git(path, "remote", "get-url", remote_name)[1] if remote_name else ""
+    _, status, _ = _git(path, "status", "--porcelain", "--untracked-files=no")
+    return {
+        "remote": remote or None,
+        "branch": branch or None,
+        "commit": commit or None,
+        "dirty": bool(status),
+    }
+
+
+def locate_sofima():
+    """Find the `sofima` that this interpreter imports, without importing it.
+
+    Returns `(kind, info)`:
+      - `("git", {...})`  it is imported from a git checkout (e.g. `pip install -e`); `info` is that
+                          checkout's remote / branch / commit / dirty state plus its `path`
+      - `("pip", {...})`  it was installed by pip from a git URL; `info` holds the URL and the commit pip
+                          recorded (`commit` is None if pip recorded none, e.g. an install from PyPI)
+      - `(None, None)`    `sofima` is not importable
+    """
+    try:
+        spec = importlib.util.find_spec("sofima")
+    except (ImportError, ValueError):
+        spec = None
+    if spec is None:
+        return None, None
+    locations = list(spec.submodule_search_locations or [])
+    pkg_dir = locations[0] if locations else os.path.dirname(spec.origin or "")
+    rc, top, _ = _git(pkg_dir, "rev-parse", "--show-toplevel")
+    if rc == 0 and top:
+        # the package must be tracked by that repository, not merely sit inside some other worktree
+        rel = os.path.relpath(os.path.join(os.path.realpath(pkg_dir), "__init__.py"), os.path.realpath(top))
+        if _git(top, "ls-files", "--error-unmatch", rel)[0] == 0:
+            info = _git_repo_info(top)
+            if info is not None:
+                info["path"] = top
+                return "git", info
+    info = {"remote": None, "branch": None, "commit": None, "dirty": False, "path": pkg_dir}
+    try:
+        dist = importlib.metadata.distribution("sofima")
+        info["version"] = dist.version
+        direct_url = json.loads(dist.read_text("direct_url.json") or "{}")
+        vcs = direct_url.get("vcs_info", {})
+        info["remote"] = direct_url.get("url")
+        info["branch"] = vcs.get("requested_revision")
+        info["commit"] = vcs.get("commit_id")
+    except (importlib.metadata.PackageNotFoundError, ValueError):
+        pass
+    return "pip", info
+
+
 def collect_git_info(repo_root=REPO_ROOT):
     info = {}
-    repos = (
-        ("SOFIMA-scripts", repo_root),
-        ("sofima", os.path.join(repo_root, "sofima")),
-        ("connectomics", os.path.join(repo_root, "connectomics")),
-    )
-    for name, path in repos:
-        if not os.path.isdir(path):
-            continue
-        rc, inside, _ = _git(path, "rev-parse", "--is-inside-work-tree")
-        if rc != 0 or inside != "true":
-            continue
-        _, commit, _ = _git(path, "rev-parse", "HEAD")
-        _, branch, _ = _git(path, "rev-parse", "--abbrev-ref", "HEAD")
-        rc_rem, remote, _ = _git(path, "remote", "get-url", "origin")
-        if rc_rem != 0:
-            _, remotes_out, _ = _git(path, "remote")
-            first_remote = remotes_out.splitlines()[0] if remotes_out else ""
-            _, remote, _ = _git(path, "remote", "get-url", first_remote) if first_remote else (1, "", "")
-        _, status, _ = _git(path, "status", "--porcelain", "--untracked-files=no")
-        info[name] = {
-            "remote": remote or None,
-            "branch": branch or None,
-            "commit": commit or None,
-            "dirty": bool(status),
-        }
+    scripts = _git_repo_info(repo_root)
+    if scripts is not None:
+        info["SOFIMA-scripts"] = scripts
+    _, sofima = locate_sofima()
+    if sofima is not None:
+        info["sofima"] = sofima
     return info
 
 
@@ -73,14 +126,18 @@ def check_git_clean(loader_names=(), repo_root=REPO_ROOT):
     if os.environ.get("ALLOW_DIRTY_GIT") == "1":
         return
     errors = []
-    repos = (
-        ("SOFIMA-scripts", repo_root),
-        ("sofima", os.path.join(repo_root, "sofima")),
-        ("connectomics", os.path.join(repo_root, "connectomics")),
-    )
+    repos = [("SOFIMA-scripts", repo_root)]
+    kind, sofima = locate_sofima()
+    if kind == "git":
+        repos.append(("sofima", sofima["path"]))
+    elif kind is None:
+        errors.append(f"  [sofima] cannot be imported by {sys.executable}; run this check inside the pipeline's conda environment")
+    elif not sofima.get("commit"):
+        errors.append(
+            f"  [sofima] ({sofima['path']}): cannot tell which commit is installed; "
+            "install it with pip from a git URL, or with `pip install -e` from a git checkout"
+        )
     for name, path in repos:
-        if not os.path.isdir(path):
-            continue
         rc, status, err = _git(path, "status", "--porcelain", "--untracked-files=no")
         if rc != 0:
             errors.append(f"  [{name}] ({path}): not a valid git worktree ({err})")
